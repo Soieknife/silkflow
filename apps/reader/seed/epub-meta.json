@@ -1,0 +1,32 @@
+[
+  {
+    "file": "alice.epub",
+    "title": "Alice's Adventures in Wonderland",
+    "author": "Lewis Carroll",
+    "cover": "seed/covers/alice.jpg"
+  },
+  {
+    "file": "art-of-war.epub",
+    "title": "The Art of War",
+    "author": "active 6th century B.C. Sunzi",
+    "cover": "seed/covers/art-of-war.jpg"
+  },
+  {
+    "file": "metamorphosis.epub",
+    "title": "Metamorphosis",
+    "author": "Franz Kafka",
+    "cover": "seed/covers/metamorphosis.jpg"
+  },
+  {
+    "file": "pride.epub",
+    "title": "Pride and Prejudice",
+    "author": "Jane Austen",
+    "cover": "seed/covers/pride.jpg"
+  },
+  {
+    "file": "zhuyi-prose.epub",
+    "title": "朱自清散文选",
+    "author": "朱自清",
+    "cover": "seed/covers/zhuyi-prose.jpg"
+  }
+]

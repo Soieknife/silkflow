@@ -37,7 +37,13 @@ yarn-error.log*
 # typescript build info
 *.tsbuildinfo
 
-# PWA
-**/public/workbox-*
-**/public/sw.*
-**/public/fallback-*
+# Cloudflare / Wrangler local state
+.wrangler/
+.dev.vars
+.wrangler-dist/
+
+# Playwright output
+screenshots/
+test-results/
+playwright-report/
+blob-report/

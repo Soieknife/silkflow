@@ -1,0 +1,435 @@
+import type { ReaderSettings } from '@shared/types'
+
+import ePub from '@silkflow/epubjs'
+import type { Book, Rendition } from '@silkflow/epubjs'
+import { RenditionSpread } from '@silkflow/epubjs/types/rendition'
+
+
+export interface ThemeColors {
+  background: string
+  text: string
+  muted: string
+  accent: string
+}
+
+export const READER_THEMES: Record<ReaderSettings['theme'], ThemeColors> = {
+  light: {
+    background: '#fffdf8',
+    text: '#26241f',
+    muted: '#6e6a64',
+    accent: '#2e5c4f',
+  },
+  sepia: {
+    background: '#f3e9d7',
+    text: '#3b3125',
+    muted: '#7a6a55',
+    accent: '#8a5a2b',
+  },
+  dark: {
+    background: '#171614',
+    text: '#c9c3b8',
+    muted: '#8c867c',
+    accent: '#8fbcac',
+  },
+}
+
+export interface TocEntry {
+  id: string
+  label: string
+  href: string
+  level: number
+}
+
+export interface RelocatedInfo {
+  cfi: string
+  href: string
+  percentage: number
+  chapterLabel: string | null
+  atStart: boolean
+  atEnd: boolean
+}
+
+interface NavItemLike {
+  id?: string
+  href?: string
+  label?: string
+  subitems?: NavItemLike[]
+}
+
+interface EngineOptions {
+  container: HTMLElement
+  flow: ReaderSettings['flow']
+  initialCfi?: string | null
+  onRelocated?: (info: RelocatedInfo) => void
+  onRendered?: () => void
+  onCenterTap?: () => void
+  onError?: (error: Error) => void
+}
+
+function normaliseHref(href: string | undefined): string {
+  if (!href) return ''
+  const clean = href.split('#')[0] ?? ''
+  try {
+    return decodeURI(clean)
+  } catch {
+    return clean
+  }
+}
+
+export function hrefMatches(a: string, b: string): boolean {
+  const left = normaliseHref(a)
+  const right = normaliseHref(b)
+  if (!left || !right) return false
+  return left === right || left.endsWith(right) || right.endsWith(left)
+}
+
+function stripLabel(label: string | undefined): string {
+  return (label ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Thin, single-purpose wrapper around epub.js: one book, one rendition,
+ * paginated or scrolled. All React state lives outside; this class only
+ * manages the engine and reports locations.
+ */
+export class EpubEngine {
+  private book: Book | null = null
+  private rendition: Rendition | null = null
+  private tocItems: TocEntry[] = []
+  private destroyed = false
+  private firstContentIndex = 0
+  readonly options: EngineOptions
+  private settings: ReaderSettings
+
+  constructor(options: EngineOptions, settings: ReaderSettings) {
+    this.options = options
+    this.settings = settings
+  }
+
+  get toc(): TocEntry[] {
+    return this.tocItems
+  }
+
+  async open(data: ArrayBuffer): Promise<void> {
+    const factory = ePub as unknown as (input: ArrayBuffer) => Book
+    const book = factory(data)
+    this.book = book
+
+    // Wait for packaging (spine + manifest) before touching spine items.
+    await (book as unknown as { opened?: Promise<unknown> }).opened
+
+    const rendition = book.renderTo(this.options.container, {
+      width: '100%',
+      height: '100%',
+      flow: this.options.flow === 'scrolled' ? 'scrolled' : 'paginated',
+      spread: RenditionSpread.Auto,
+      allowScriptedContent: false,
+    })
+    this.rendition = rendition
+
+    rendition.on('relocated', (location: unknown) =>
+      this.reportLocation(location),
+    )
+    rendition.on('rendered', () => {
+      this.applyStylesToContents()
+      this.options.onRendered?.()
+    })
+    rendition.on('attached', () => this.applyStylesToContents())
+
+    rendition.hooks.content.register((contents: unknown) => {
+      this.decorateContents(contents as ContentLike)
+    })
+
+    // Many EPUBs put a cover-only XHTML page first; opening it shows a
+    // half-empty spread. Start at the first real content section instead.
+    const startIndex = this.coverOnlyStartIndex()
+    this.firstContentIndex = Math.min(
+      startIndex,
+      Math.max(0, this.spineLength() - 1),
+    )
+    const contentHref =
+      this.firstContentIndex > 0
+        ? this.book.spine.get(this.firstContentIndex)?.href
+        : undefined
+
+    const saved = this.options.initialCfi
+    const savedIsCover = saved ? this.isBeforeContent(saved) : false
+    const target = saved && !savedIsCover ? saved : contentHref
+
+    await rendition.display(target ?? undefined)
+    await this.loadToc()
+    this.applyStylesToContents()
+    this.reportLocation(rendition.location)
+  }
+
+  /** True when a CFI points into a leading cover-only spine item. */
+  private isBeforeContent(cfi: string): boolean {
+    if (this.firstContentIndex <= 0) return false
+    try {
+      const section = this.book?.spine.get(cfi) as unknown as {
+        index?: number
+      } | null
+      return Boolean(
+        section &&
+        typeof section.index === 'number' &&
+        section.index < this.firstContentIndex,
+      )
+    } catch {
+      return false
+    }
+  }
+
+  /** Number of leading spine items that only contain the cover. */
+  private coverOnlyStartIndex(): number {
+    if (!this.book) return 0
+    const spine = (
+      this.book as unknown as {
+        spine?: { get?: (index: number) => { href?: string } | null }
+      }
+    ).spine
+    const first = spine?.get?.(0)
+    if (!first?.href) return 0
+    const second = spine?.get?.(1)
+    if (
+      second?.href &&
+      /cover|titlepage|title-page/i.test(first.href) &&
+      !/cover/i.test(second.href)
+    ) {
+      return 1
+    }
+    return 0
+  }
+
+  private async loadToc() {
+    if (!this.book) return
+    try {
+      const navigation = await this.book.loaded.navigation
+      const flat: TocEntry[] = []
+      const walk = (items: NavItemLike[] = [], level: number) => {
+        for (const item of items) {
+          if (item.href) {
+            flat.push({
+              id: item.id || item.href,
+              label: stripLabel(item.label) || '未命名章节',
+              href: item.href,
+              level,
+            })
+          }
+          if (item.subitems?.length) walk(item.subitems, level + 1)
+        }
+      }
+      walk(navigation.toc as NavItemLike[], 0)
+      this.tocItems = flat
+    } catch {
+      this.tocItems = []
+    }
+  }
+
+  private spineLength(): number {
+    const length = (this.book as unknown as { spine?: { length?: number } })
+      ?.spine?.length
+    return typeof length === 'number' && length > 0 ? length : 1
+  }
+
+  private reportLocation(rawLocation: unknown) {
+    if (this.destroyed) return
+    const location = rawLocation as
+      | {
+          start?: {
+            index?: number
+            href?: string
+            cfi?: string
+            displayed?: { page?: number; total?: number }
+          }
+          atStart?: boolean
+          atEnd?: boolean
+        }
+      | undefined
+    const start = location?.start
+    if (!start?.cfi) return
+
+    const index = Number(start.index ?? 0)
+    const page = Number(start.displayed?.page ?? 1)
+    const total = Number(start.displayed?.total ?? 1)
+    const fraction = total > 1 ? Math.max(0, page - 1) / total : 0
+    const span = Math.max(1, this.spineLength() - this.firstContentIndex)
+    const percentage = Math.min(
+      1,
+      Math.max(
+        0,
+        (Math.max(0, index - this.firstContentIndex) + fraction) / span,
+      ),
+    )
+    const href = start.href ?? ''
+    const chapter = this.tocItems.find((item) => hrefMatches(item.href, href))
+
+    this.options.onRelocated?.({
+      cfi: start.cfi,
+      href,
+      percentage,
+      chapterLabel: chapter?.label ?? null,
+      atStart: index <= this.firstContentIndex,
+      atEnd: index >= this.spineLength() - 1,
+    })
+  }
+
+  private currentCss(): string {
+    const theme = READER_THEMES[this.settings.theme]
+    const { fontSize, lineHeight, margin } = this.settings
+    return `
+      html { background: ${theme.background} !important; }
+      body {
+        background: ${theme.background} !important;
+        color: ${theme.text} !important;
+        font-size: ${fontSize}px !important;
+        line-height: ${lineHeight} !important;
+        padding: 24px ${margin}px 48px !important;
+        box-sizing: border-box;
+        -webkit-font-smoothing: antialiased;
+      }
+      a, article, cite, div, li, p, pre, span, table, body, blockquote, dd, dt, em, strong, b, i {
+        color: ${theme.text} !important;
+        line-height: ${lineHeight} !important;
+      }
+      p, li, blockquote, dd, dt { font-size: ${fontSize}px !important; }
+      h1, h2, h3, h4, h5, h6 {
+        color: ${theme.text} !important;
+        line-height: 1.3 !important;
+      }
+      a:any-link { color: ${theme.accent} !important; text-decoration: underline !important; }
+      img { max-width: 100% !important; height: auto !important; }
+      ::selection { background: ${theme.accent}33 !important; }
+    `
+  }
+
+  private applyStylesToContents() {
+    if (!this.rendition) return
+    try {
+      for (const contents of this.rendition.getContents()) {
+        const content = contents as unknown as ContentLike
+        content.addStylesheetCss?.(this.currentCss(), 'silkflow-theme')
+      }
+    } catch {
+      // contents may not be ready yet; `rendered` will retry
+    }
+  }
+
+  updateSettings(settings: ReaderSettings) {
+    this.settings = settings
+    this.applyStylesToContents()
+  }
+
+  private decorateContents(contents: ContentLike) {
+    contents.addStylesheetCss?.(this.currentCss(), 'silkflow-theme')
+    const doc = contents.document
+    if (!doc) return
+
+    const interactive = (target: EventTarget | null): boolean => {
+      const element = target as HTMLElement | null
+      if (!element) return false
+      return Boolean(
+        element.closest('a, button, input, textarea, select, label'),
+      )
+    }
+
+    doc.addEventListener('click', (event) => {
+      const selection = doc.getSelection()
+      if (selection && selection.toString().length > 0) return
+      if (interactive(event.target)) return
+      const width = doc.documentElement.clientWidth || window.innerWidth
+      const x = event.clientX
+      if (x < width * 0.3) this.prev()
+      else if (x > width * 0.7) this.next()
+      else this.options.onCenterTap?.()
+    })
+
+    let startX = 0
+    let startY = 0
+    let startTime = 0
+    doc.addEventListener(
+      'touchstart',
+      (event) => {
+        const touch = event.touches[0]
+        startX = touch?.clientX ?? 0
+        startY = touch?.clientY ?? 0
+        startTime = Date.now()
+      },
+      { passive: true },
+    )
+    doc.addEventListener(
+      'touchend',
+      (event) => {
+        const touch = event.changedTouches[0]
+        if (!touch) return
+        const dx = touch.clientX - startX
+        const dy = touch.clientY - startY
+        if (
+          Math.abs(dx) < 48 ||
+          Math.abs(dy) > 60 ||
+          Date.now() - startTime > 700
+        )
+          return
+        if (dx > 0) this.prev()
+        else this.next()
+      },
+      { passive: true },
+    )
+  }
+
+  async next() {
+    try {
+      await this.rendition?.next()
+    } catch {
+      // end of book
+    }
+  }
+
+  async prev() {
+    try {
+      await this.rendition?.prev()
+    } catch {
+      // start of book
+    }
+  }
+
+  async goTo(target: string) {
+    try {
+      await this.rendition?.display(target)
+    } catch {
+      // invalid target (removed section)
+    }
+  }
+
+  currentLocation(): { cfi: string; percentage: number } | null {
+    try {
+      const location = this.rendition?.currentLocation() as
+        { start?: { cfi?: string } } | undefined
+      const cfi = location?.start?.cfi
+      if (!cfi) return null
+      return { cfi, percentage: 0 }
+    } catch {
+      return null
+    }
+  }
+
+  destroy() {
+    this.destroyed = true
+    try {
+      this.rendition?.destroy()
+    } catch {
+      // ignore
+    }
+    try {
+      this.book?.destroy()
+    } catch {
+      // ignore
+    }
+    this.rendition = null
+    this.book = null
+  }
+}
+
+interface ContentLike {
+  document?: Document
+  addStylesheetCss?: (css: string, key: string) => boolean
+}

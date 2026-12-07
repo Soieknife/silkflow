@@ -1,4 +1,0 @@
-{
-  "buildCommand": "cd ../.. && pnpm --filter @silkflow/reader build",
-  "installCommand": "cd ../.. && pnpm install --frozen-lockfile"
-}

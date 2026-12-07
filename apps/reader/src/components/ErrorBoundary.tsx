@@ -1,32 +1,43 @@
-import React, { Component, ErrorInfo, ReactNode } from 'react'
-
-interface Props {
-  children?: ReactNode
-}
+import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 interface State {
-  hasError: boolean
+  error: Error | null
 }
 
-export class ErrorBoundary extends Component<Props, State> {
-  public state: State = {
-    hasError: false,
+/** Last-resort UI so an unexpected render error never leaves a blank page. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
+  state: State = { error: null }
+
+  static getDerivedStateFromError(error: Error): State {
+    return { error }
   }
 
-  public static getDerivedStateFromError(_: Error): State {
-    // Update state so the next render will show the fallback UI.
-    return { hasError: true }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('render error', error, info.componentStack)
   }
 
-  public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('Uncaught error:', error, errorInfo)
-  }
+  render() {
+    if (!this.state.error) return this.props.children
 
-  public render() {
-    if (this.state.hasError) {
-      return <h1>Sorry.. there was an error</h1>
-    }
-
-    return this.props.children
+    return (
+      <div className="app-fallback">
+        <div className="app-fallback-card">
+          <h1>出错了</h1>
+          <pre>{this.state.error.message}</pre>
+          <div className="app-fallback-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => window.location.reload()}
+            >
+              刷新
+            </button>
+            <a className="btn btn-secondary" href="/library">
+              书房
+            </a>
+          </div>
+        </div>
+      </div>
+    )
   }
 }

@@ -1,0 +1,51 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "silkflow",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2025-06-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "silkflow",
+      "database_id": "7208ec3c-b518-4d57-8586-b8adfaf9d340",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "LIBRARY",
+      "bucket_name": "silkflow-library",
+    },
+  ],
+  "vars": {
+    "APP_NAME": "SilkFlow",
+    "ADMIN_EMAILS": "",
+    "MAX_UPLOAD_MB": "50",
+    "MAX_COVER_MB": "2",
+    "MAX_STORAGE_MB": "2048",
+    "SESSION_DAYS": "30",
+    "ENVIRONMENT": "production",
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1,
+  },
+  "routes": [
+    {
+      "pattern": "reader.qaqan.cn",
+      "custom_domain": true,
+    },
+  ],
+  "triggers": {
+    "crons": ["17 3 * * *"],
+  },
+  "dev": {
+    "port": 8787,
+  },
+}

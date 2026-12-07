@@ -1,0 +1,7 @@
+# Local development overrides for `wrangler dev`.
+# Copy to `.dev.vars` (gitignored) and adjust. Values here are not secrets.
+ENVIRONMENT=development
+ADMIN_EMAILS=admin@silkflow.local
+MAX_UPLOAD_MB=50
+MAX_STORAGE_MB=2048
+SESSION_DAYS=30

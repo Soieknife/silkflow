@@ -1,0 +1,707 @@
+import type { Bookmark } from '@shared/types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+
+
+import { Icon } from '@/components/icons'
+import {
+  ConfirmDialog,
+  IconButton,
+  ProgressBar,
+  Spinner,
+} from '@/components/ui'
+import { api } from '@/lib/api'
+import { formatPercent } from '@/lib/format'
+import { useAsync, useDocumentTitle } from '@/lib/hooks'
+import { useSettings } from '@/lib/settings'
+import { useToast } from '@/lib/toast'
+import {
+  EpubEngine,
+  READER_THEMES,
+  hrefMatches,
+  type RelocatedInfo,
+  type TocEntry,
+} from '@/reader/engine'
+
+type Panel = 'none' | 'toc' | 'settings'
+
+const FONT_SIZES = [14, 16, 18, 20, 22, 24, 28]
+const LINE_HEIGHTS = [1.4, 1.6, 1.7, 1.9, 2.1]
+const MARGINS = [16, 24, 32, 48, 64]
+
+function progressKey(bookId: string) {
+  return `silkflow.progress.${bookId}`
+}
+
+function readLocalProgress(
+  bookId: string,
+): { cfi: string; percentage: number } | null {
+  try {
+    const raw = localStorage.getItem(progressKey(bookId))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { cfi?: string; percentage?: number }
+    return parsed.cfi
+      ? { cfi: parsed.cfi, percentage: Number(parsed.percentage ?? 0) }
+      : null
+  } catch {
+    return null
+  }
+}
+
+function step(values: number[], current: number, direction: 1 | -1): number {
+  const index = values.findIndex((value) => value >= current)
+  const safeIndex = index === -1 ? values.length - 1 : index
+  return values[
+    Math.min(values.length - 1, Math.max(0, safeIndex + direction))
+  ]!
+}
+
+export function ReaderPage() {
+  const { id: bookId } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const { reader, updateReader } = useSettings()
+  const settingsRef = useRef(reader)
+  settingsRef.current = reader
+
+  const bookState = useAsync(() => api.books.get(bookId!), [bookId])
+  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [location, setLocation] = useState<RelocatedInfo | null>(null)
+  const [toc, setToc] = useState<TocEntry[]>([])
+  const [panel, setPanel] = useState<Panel>('none')
+  const [panelTab, setPanelTab] = useState<'toc' | 'bookmarks'>('toc')
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([])
+  const [chrome, setChrome] = useState(true)
+  const [sync, setSync] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    'idle',
+  )
+  const [confirmBookmarkId, setConfirmBookmarkId] = useState<string | null>(
+    null,
+  )
+  const [finishedNotified, setFinishedNotified] = useState(false)
+  const [reloadToken, setReloadToken] = useState(0)
+
+  const containerRef = useRef<HTMLDivElement>(null)
+  const engineRef = useRef<EpubEngine | null>(null)
+  const locationRef = useRef<{ cfi: string; percentage: number } | null>(null)
+  const saveTimer = useRef<number | undefined>(undefined)
+
+  const book = bookState.data?.book ?? null
+  useDocumentTitle(book?.title ?? '阅读')
+
+  const persist = useCallback(
+    async (payload: { cfi: string; percentage: number }) => {
+      if (!bookId) return
+      setSync('saving')
+      try {
+        await api.books.updateProgress(bookId, payload)
+        setSync('saved')
+      } catch {
+        setSync('error')
+      }
+    },
+    [bookId],
+  )
+
+  const scheduleSave = useCallback(() => {
+    window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => {
+      if (locationRef.current) void persist(locationRef.current)
+    }, 1400)
+  }, [persist])
+
+  const handleRelocated = useCallback(
+    (info: RelocatedInfo) => {
+      setLocation(info)
+      locationRef.current = { cfi: info.cfi, percentage: info.percentage }
+      if (bookId) {
+        try {
+          localStorage.setItem(
+            progressKey(bookId),
+            JSON.stringify({ ...locationRef.current, at: Date.now() }),
+          )
+        } catch {
+          // storage unavailable — cloud save still runs
+        }
+      }
+      scheduleSave()
+      if (info.percentage >= 0.99 && !finishedNotified) {
+        setFinishedNotified(true)
+        toast.success('已读完')
+      }
+    },
+    [bookId, finishedNotified, scheduleSave, toast],
+  )
+
+  const handleRelocatedRef = useRef(handleRelocated)
+  handleRelocatedRef.current = handleRelocated
+
+  // Load the EPUB into the engine; re-runs when the book, flow or retry changes.
+  useEffect(() => {
+    if (!bookId || !bookState.data) return
+    const container = containerRef.current
+    if (!container) return
+
+    let cancelled = false
+    setPhase('loading')
+
+    const initialCfi =
+      locationRef.current?.cfi ??
+      bookState.data.book.cfi ??
+      readLocalProgress(bookId)?.cfi ??
+      null
+
+    void (async () => {
+      try {
+        const response = await fetch(api.books.fileUrl(bookId), {
+          credentials: 'same-origin',
+        })
+        if (response.status === 401) {
+          navigate(`/login?next=${encodeURIComponent(`/read/${bookId}`)}`, {
+            replace: true,
+          })
+          return
+        }
+        if (!response.ok) {
+          throw new Error(
+            response.status === 404 ? '书籍文件不存在' : '无法获取书籍文件',
+          )
+        }
+        const buffer = await response.arrayBuffer()
+        if (cancelled) return
+
+        engineRef.current?.destroy()
+        const engine = new EpubEngine(
+          {
+            container,
+            flow: settingsRef.current.flow,
+            initialCfi,
+            onRelocated: (info) => handleRelocatedRef.current(info),
+            onCenterTap: () => setChrome((visible) => !visible),
+            onError: (error) => console.error('reader error', error),
+          },
+          settingsRef.current,
+        )
+        engineRef.current = engine
+        await engine.open(buffer)
+        if (cancelled) {
+          engine.destroy()
+          return
+        }
+        setToc(engine.toc)
+        setPhase('ready')
+      } catch (error) {
+        if (cancelled) return
+        setPhase('error')
+      }
+    })()
+
+    return () => {
+      cancelled = true
+      engineRef.current?.destroy()
+      engineRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookId, bookState.data?.book.id, reader.flow, reloadToken])
+
+  useEffect(() => () => window.clearTimeout(saveTimer.current), [])
+
+  // Flush the last known position when leaving or backgrounding the page.
+  useEffect(() => {
+    const flush = () => {
+      window.clearTimeout(saveTimer.current)
+      if (locationRef.current && bookId) {
+        try {
+          localStorage.setItem(
+            progressKey(bookId),
+            JSON.stringify({ ...locationRef.current, at: Date.now() }),
+          )
+        } catch {
+          // ignore
+        }
+        void persist(locationRef.current)
+      }
+    }
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', onHidden)
+      flush()
+    }
+  }, [bookId, persist])
+
+  // Apply typography/theme changes without reloading the book.
+  useEffect(() => {
+    engineRef.current?.updateSettings(reader)
+  }, [reader])
+
+  useEffect(() => {
+    if (!bookId) return
+    api.books
+      .bookmarks(bookId)
+      .then((result) => setBookmarks(result.items))
+      .catch(() => undefined)
+  }, [bookId])
+
+  useEffect(() => {
+    document.body.classList.add('is-reader')
+    return () => document.body.classList.remove('is-reader')
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      switch (event.key) {
+        case 'ArrowRight':
+        case 'ArrowDown':
+        case ' ':
+          event.preventDefault()
+          void engineRef.current?.next()
+          break
+        case 'ArrowLeft':
+        case 'ArrowUp':
+          event.preventDefault()
+          void engineRef.current?.prev()
+          break
+        case 'Escape':
+          setPanel('none')
+          break
+        case 't':
+          setPanel((current) => (current === 'toc' ? 'none' : 'toc'))
+          break
+        default:
+          break
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const addBookmark = async () => {
+    if (!bookId || !location) return
+    try {
+      const label =
+        location.chapterLabel ||
+        `第 ${Math.round(location.percentage * 100)}% 处`
+      const result = await api.books.addBookmark(bookId, {
+        cfi: location.cfi,
+        label,
+        percentage: location.percentage,
+      })
+      setBookmarks((current) => [...current, result.bookmark])
+      toast.success('已添加书签')
+      setPanelTab('bookmarks')
+      setPanel('toc')
+    } catch (error) {
+      toast.error((error as Error).message)
+    }
+  }
+
+  const removeBookmark = async (bookmarkId: string) => {
+    if (!bookId) return
+    try {
+      await api.books.removeBookmark(bookId, bookmarkId)
+      setBookmarks((current) =>
+        current.filter((item) => item.id !== bookmarkId),
+      )
+      setConfirmBookmarkId(null)
+    } catch (error) {
+      toast.error((error as Error).message)
+    }
+  }
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await document.documentElement.requestFullscreen()
+    } catch {
+      toast.error('当前浏览器不支持全屏')
+    }
+  }
+
+  const theme = READER_THEMES[reader.theme]
+
+  return (
+    <div
+      className={`reader reader-${reader.theme}`}
+      data-chrome={chrome ? 'visible' : 'hidden'}
+      style={
+        {
+          '--reader-bg': theme.background,
+          '--reader-text': theme.text,
+          '--reader-muted': theme.muted,
+          '--reader-accent': theme.accent,
+        } as React.CSSProperties
+      }
+    >
+      <header className="reader-top">
+        <div className="reader-top-left">
+          <IconButton
+            name="arrowLeft"
+            label="返回"
+            onClick={() => navigate('/library')}
+          />
+          <div className="reader-title">
+            <strong>{book?.title ?? '正在打开…'}</strong>
+            <span>{location?.chapterLabel ?? book?.author ?? ''}</span>
+          </div>
+        </div>
+        <div className="reader-top-right">
+          <IconButton
+            name="list"
+            label="目录与书签"
+            onClick={() => {
+              setPanelTab('toc')
+              setPanel((current) => (current === 'toc' ? 'none' : 'toc'))
+            }}
+          />
+          <IconButton
+            name="bookmark"
+            label="添加书签"
+            onClick={addBookmark}
+            disabled={!location}
+          />
+          <IconButton
+            name="settings"
+            label="阅读设置"
+            onClick={() =>
+              setPanel((current) =>
+                current === 'settings' ? 'none' : 'settings',
+              )
+            }
+          />
+          <IconButton
+            name="fullscreen"
+            label="全屏"
+            onClick={toggleFullscreen}
+          />
+        </div>
+      </header>
+
+      <div className="reader-stage">
+        <div ref={containerRef} className="reader-canvas" />
+
+        {phase === 'loading' ? (
+          <div className="reader-loading" role="status">
+            <Spinner size={26} />
+            <span>…</span>
+          </div>
+        ) : null}
+
+        {phase === 'error' ? (
+          <div className="reader-error" role="alert">
+            <Icon name="alert" size={28} />
+            <h2>打不开</h2>
+            <div className="reader-error-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setReloadToken((token) => token + 1)
+                  bookState.reload()
+                }}
+              >
+                重试
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => navigate('/library')}
+              >
+                返回
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <footer className="reader-bottom">
+        <button
+          type="button"
+          className="reader-page-btn"
+          onClick={() => void engineRef.current?.prev()}
+          aria-label="上一页"
+        >
+          <Icon name="chevronLeft" size={20} />
+        </button>
+        <div className="reader-progress">
+          <ProgressBar value={location?.percentage ?? 0} height={3} />
+          <div className="reader-progress-meta">
+            <span>{formatPercent(location?.percentage ?? 0)}</span>
+            <span className={`reader-sync reader-sync-${sync}`}>
+              {sync === 'saving'
+                ? '同步中'
+                : sync === 'error'
+                  ? '本地'
+                  : '已同步'}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="reader-page-btn"
+          onClick={() => void engineRef.current?.next()}
+          aria-label="下一页"
+        >
+          <Icon name="chevronRight" size={20} />
+        </button>
+      </footer>
+
+      {panel === 'toc' ? (
+        <aside
+          className="reader-panel reader-panel-left"
+          aria-label="目录与书签"
+        >
+          <div className="reader-panel-head">
+            <div className="reader-panel-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={panelTab === 'toc'}
+                className={panelTab === 'toc' ? 'is-active' : ''}
+                onClick={() => setPanelTab('toc')}
+              >
+                目录
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={panelTab === 'bookmarks'}
+                className={panelTab === 'bookmarks' ? 'is-active' : ''}
+                onClick={() => setPanelTab('bookmarks')}
+              >
+                书签 {bookmarks.length > 0 ? `· ${bookmarks.length}` : ''}
+              </button>
+            </div>
+            <IconButton
+              name="close"
+              label="关闭面板"
+              onClick={() => setPanel('none')}
+            />
+          </div>
+
+          {panelTab === 'toc' ? (
+            <div className="reader-panel-body">
+              {toc.length === 0 ? (
+                <p className="reader-panel-empty">—</p>
+              ) : (
+                <ul className="toc-list">
+                  {toc.map((item) => (
+                    <li key={item.id} style={{ paddingLeft: item.level * 14 }}>
+                      <button
+                        type="button"
+                        className={`toc-item ${
+                          location && hrefMatches(item.href, location.href)
+                            ? 'is-active'
+                            : ''
+                        }`}
+                        onClick={() => {
+                          void engineRef.current?.goTo(item.href)
+                          setPanel('none')
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <div className="reader-panel-body">
+              {bookmarks.length === 0 ? (
+                <p className="reader-panel-empty">—</p>
+              ) : (
+                <ul className="bookmark-list">
+                  {bookmarks.map((bookmark) => (
+                    <li key={bookmark.id}>
+                      <button
+                        type="button"
+                        className="bookmark-item"
+                        onClick={() => {
+                          void engineRef.current?.goTo(bookmark.cfi)
+                          setPanel('none')
+                        }}
+                      >
+                        <span className="bookmark-label">
+                          {bookmark.label || '未命名位置'}
+                        </span>
+                        <span className="bookmark-meta">
+                          {formatPercent(bookmark.percentage)}
+                        </span>
+                      </button>
+                      <IconButton
+                        name="trash"
+                        label="删除书签"
+                        size={16}
+                        onClick={() => setConfirmBookmarkId(bookmark.id)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </aside>
+      ) : null}
+
+      {panel === 'settings' ? (
+        <aside
+          className="reader-panel reader-panel-right reader-settings"
+          aria-label="阅读设置"
+        >
+          <div className="reader-panel-head">
+            <h2>设置</h2>
+            <IconButton
+              name="close"
+              label="关闭设置"
+              onClick={() => setPanel('none')}
+            />
+          </div>
+          <div className="reader-panel-body">
+            <div className="setting-block">
+              <span className="setting-label">主题</span>
+              <div className="theme-options">
+                {(['light', 'sepia', 'dark'] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`theme-swatch theme-${value} ${reader.theme === value ? 'is-active' : ''}`}
+                    onClick={() => updateReader({ theme: value })}
+                    aria-label={
+                      value === 'light'
+                        ? '浅色'
+                        : value === 'sepia'
+                          ? '护眼'
+                          : '深色'
+                    }
+                  >
+                    <span />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="setting-block">
+              <span className="setting-label">字号</span>
+              <div className="stepper">
+                <button
+                  type="button"
+                  aria-label="减小字号"
+                  onClick={() =>
+                    updateReader({
+                      fontSize: step(FONT_SIZES, reader.fontSize, -1),
+                    })
+                  }
+                >
+                  A-
+                </button>
+                <span>{reader.fontSize}px</span>
+                <button
+                  type="button"
+                  aria-label="增大字号"
+                  onClick={() =>
+                    updateReader({
+                      fontSize: step(FONT_SIZES, reader.fontSize, 1),
+                    })
+                  }
+                >
+                  A+
+                </button>
+              </div>
+            </div>
+
+            <div className="setting-block">
+              <span className="setting-label">行距</span>
+              <div className="stepper">
+                <button
+                  type="button"
+                  aria-label="减小行距"
+                  onClick={() =>
+                    updateReader({
+                      lineHeight: step(LINE_HEIGHTS, reader.lineHeight, -1),
+                    })
+                  }
+                >
+                  <Icon name="minus" size={16} />
+                </button>
+                <span>{reader.lineHeight.toFixed(1)}</span>
+                <button
+                  type="button"
+                  aria-label="增大行距"
+                  onClick={() =>
+                    updateReader({
+                      lineHeight: step(LINE_HEIGHTS, reader.lineHeight, 1),
+                    })
+                  }
+                >
+                  <Icon name="plus" size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="setting-block">
+              <span className="setting-label">页边距</span>
+              <div className="stepper">
+                <button
+                  type="button"
+                  aria-label="减小页边距"
+                  onClick={() =>
+                    updateReader({ margin: step(MARGINS, reader.margin, -1) })
+                  }
+                >
+                  <Icon name="minus" size={16} />
+                </button>
+                <span>{reader.margin}px</span>
+                <button
+                  type="button"
+                  aria-label="增大页边距"
+                  onClick={() =>
+                    updateReader({ margin: step(MARGINS, reader.margin, 1) })
+                  }
+                >
+                  <Icon name="plus" size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="setting-block">
+              <span className="setting-label">翻页方式</span>
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={reader.flow === 'paginated' ? 'is-active' : ''}
+                  onClick={() => updateReader({ flow: 'paginated' })}
+                >
+                  翻页
+                </button>
+                <button
+                  type="button"
+                  className={reader.flow === 'scrolled' ? 'is-active' : ''}
+                  onClick={() => updateReader({ flow: 'scrolled' })}
+                >
+                  滚动
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmBookmarkId !== null}
+        title="删除书签？"
+
+        confirmText="删除"
+        danger
+        onCancel={() => setConfirmBookmarkId(null)}
+        onConfirm={() =>
+          confirmBookmarkId ? void removeBookmark(confirmBookmarkId) : undefined
+        }
+      />
+    </div>
+  )
+}

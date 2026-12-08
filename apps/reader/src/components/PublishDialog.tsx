@@ -66,7 +66,7 @@ export function PublishDialog({
       open={open}
       title="提交到书库"
       onClose={onClose}
-      width={600}
+      width={700}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -78,73 +78,75 @@ export function PublishDialog({
         </>
       }
     >
-      <div className="stack">
-        {book ? (
-          <div className="publish-book">
-            <BookCover
-              coverUrl={book.coverUrl}
-              title={book.title}
-              author={book.author}
-            />
-            <div className="publish-book-meta">
+      <div className="publish-layout">
+        <aside className="publish-side">
+          {book ? (
+            <>
+              <BookCover
+                coverUrl={book.coverUrl}
+                title={book.title}
+                author={book.author}
+              />
               <strong>{book.title}</strong>
               <span>{book.author || '—'}</span>
+            </>
+          ) : null}
+        </aside>
+
+        <div className="publish-form">
+          <Field label="简介" optional>
+            <Textarea
+              rows={5}
+              value={description}
+              maxLength={LIMITS.description}
+              onChange={(event) => setDescription(event.target.value)}
+            />
+          </Field>
+
+          <Field label="分类">
+            <div className="choice-grid">
+              {CATEGORIES.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  className={`choice ${category === item.value ? 'is-active' : ''}`}
+                  onClick={() => setCategory(item.value)}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
-          </div>
-        ) : null}
+          </Field>
 
-        <Field label="简介" optional>
-          <Textarea
-            rows={5}
-            value={description}
-            maxLength={LIMITS.description}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-        </Field>
+          <Field label="语言">
+            <div className="segmented">
+              {LANGUAGES.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  className={language === item.value ? 'is-active' : ''}
+                  onClick={() => setLanguage(item.value)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </Field>
 
-        <Field label="分类">
-          <div className="choice-grid">
-            {CATEGORIES.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className={`choice ${category === item.value ? 'is-active' : ''}`}
-                onClick={() => setCategory(item.value)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </Field>
+          <Field label="标签" optional>
+            <Input
+              value={tags}
+              onChange={(event) => setTags(event.target.value)}
+              maxLength={120}
+            />
+          </Field>
 
-        <Field label="语言">
-          <div className="segmented">
-            {LANGUAGES.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className={language === item.value ? 'is-active' : ''}
-                onClick={() => setLanguage(item.value)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="标签" optional>
-          <Input
-            value={tags}
-            onChange={(event) => setTags(event.target.value)}
-            maxLength={120}
-          />
-        </Field>
-
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
+          {error ? (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
       </div>
     </Modal>
   )

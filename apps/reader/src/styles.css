@@ -3833,6 +3833,7 @@ body.is-reader {
   align-items: flex-start;
   gap: 14px;
   padding: 22px 24px 0;
+  flex-shrink: 0;
 }
 
 .modal-icon {
@@ -3876,7 +3877,15 @@ body.is-reader {
   padding: 20px 24px 4px;
   display: grid;
   gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.modal:focus {
+  outline: none;
 }
 
 .modal-foot {
@@ -3884,6 +3893,7 @@ body.is-reader {
   justify-content: flex-end;
   gap: 10px;
   padding: 22px 24px 24px;
+  flex-shrink: 0;
 }
 
 .modal-foot .btn {
@@ -3892,40 +3902,50 @@ body.is-reader {
 
 /* Publish dialog */
 
-.publish-book {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.publish-layout {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
 }
 
-.publish-book .cover {
-  width: 44px;
-  flex-shrink: 0;
-  border-radius: 6px;
-}
-
-.publish-book-meta {
+.publish-side {
+  display: grid;
+  gap: 10px;
   min-width: 0;
 }
 
-.publish-book-meta strong {
-  display: block;
-  font-family: var(--font-serif);
-  font-size: 15px;
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.publish-side .cover {
+  width: 138px;
+  border-radius: 8px;
+  box-shadow: 0 18px 34px -24px rgba(20, 18, 15, 0.55);
 }
 
-.publish-book-meta span {
+.publish-side strong {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.publish-side span {
   font-size: 12.5px;
   color: var(--muted);
 }
 
+.publish-form {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
 .choice-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   gap: 6px;
 }
 
@@ -3948,6 +3968,60 @@ body.is-reader {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
   color: var(--accent);
   font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .modal {
+    max-height: 94vh;
+  }
+
+  .publish-layout {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .publish-form {
+    gap: 14px;
+  }
+
+  .modal textarea {
+    height: 110px;
+  }
+
+  .publish-side {
+    grid-template-columns: 52px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 2px;
+  }
+
+  .publish-side .cover {
+    width: 52px;
+    grid-row: 1 / span 2;
+    border-radius: 6px;
+  }
+
+  .publish-side strong {
+    grid-column: 2;
+    -webkit-line-clamp: 2;
+    font-size: 14.5px;
+  }
+
+  .publish-side span {
+    grid-column: 2;
+  }
+
+  .choice-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* iOS zooms the page when a focused control is under 16px. */
+  .modal input,
+  .modal textarea,
+  .modal select {
+    font-size: 16px;
+  }
 }
 
 @media (max-width: 560px) {

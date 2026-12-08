@@ -509,9 +509,9 @@ export function Modal({
     }
     document.addEventListener('keydown', onKeyDown)
     document.body.classList.add('is-locked')
-    panel.current
-      ?.querySelector<HTMLElement>('input, textarea, select, button')
-      ?.focus()
+    // Focus the dialog itself instead of the first input: opening a form on a
+    // phone should not pop the keyboard or trigger Safari's input zoom.
+    panel.current?.focus()
     return () => {
       document.removeEventListener('keydown', onKeyDown)
       document.body.classList.remove('is-locked')
@@ -532,6 +532,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
+        tabIndex={-1}
         style={{ maxWidth: width }}
       >
         <div className="modal-head">

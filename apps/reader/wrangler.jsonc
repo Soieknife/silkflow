@@ -24,13 +24,13 @@
     },
   ],
   "vars": {
-    "APP_NAME": "SilkFlow",
     "ADMIN_EMAILS": "",
-    "MAX_UPLOAD_MB": "50",
+    "APP_NAME": "SilkReader",
+    "ENVIRONMENT": "production",
     "MAX_COVER_MB": "2",
     "MAX_STORAGE_MB": "2048",
+    "MAX_UPLOAD_MB": "50",
     "SESSION_DAYS": "30",
-    "ENVIRONMENT": "production",
   },
   "observability": {
     "enabled": true,

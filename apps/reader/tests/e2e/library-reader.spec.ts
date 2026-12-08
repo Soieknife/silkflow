@@ -2,6 +2,9 @@ import { expect, test } from '@playwright/test'
 
 import {
   EPUB,
+  EPUB_CN,
+  apiSignup,
+  createBookViaApi,
   expectToast,
   loginViaUi,
   readerText,
@@ -125,6 +128,67 @@ test.describe('书房与阅读器', () => {
     await page.waitForTimeout(800)
 
     expect(requests.length).toBe(before)
+  })
+
+  test('阅读器支持书内搜索与划线笔记', async ({ page, request }) => {
+    const email = uniqueEmail('readerx')
+    await apiSignup(request, { email, name: '划线读者' })
+    const book = await createBookViaApi(request, {
+      file: EPUB_CN,
+      title: `划线之书 ${Date.now()}`,
+    })
+    await loginViaUi(page, email, 'silkflow123')
+    await page.goto(`/read/${book.id}`)
+    await page.waitForSelector('.reader-canvas iframe', { timeout: 30_000 })
+    await page.waitForTimeout(800)
+
+    await page.getByRole('button', { name: '搜索' }).click()
+    await page.getByLabel('书内搜索').fill('背影')
+    await expect(page.locator('.search-result').first()).toBeVisible({
+      timeout: 25_000,
+    })
+    await page.locator('.search-result').first().click()
+    await page.waitForTimeout(800)
+
+    const frame = page
+      .frames()
+      .find(
+        (item) =>
+          item !== page.mainFrame() &&
+          item.url().includes('.xhtml') &&
+          item.url().includes('chapter'),
+      )
+    const target =
+      frame ?? page.frames().find((item) => item !== page.mainFrame())
+    expect(target).toBeTruthy()
+
+    await target!.evaluate(() => {
+      const paragraph = [...document.querySelectorAll('p')].find(
+        (item) => (item.textContent ?? '').trim().length > 20,
+      )
+      const node = paragraph?.firstChild
+      if (!node) return
+      const range = document.createRange()
+      range.setStart(node, 0)
+      range.setEnd(node, Math.min(30, node.textContent?.length ?? 0))
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+
+    await expect(page.locator('.selection-menu')).toBeVisible()
+    await page.getByRole('button', { name: '高亮' }).click()
+    await expectToast(page, '已保存')
+
+    await page.getByRole('button', { name: '目录与书签' }).click()
+    await page.getByRole('tab', { name: /笔记/ }).click()
+    await expect(page.locator('.annotation-item').first()).toBeVisible()
+
+    const stored = await request.get(`/api/books/${book.id}/annotations`)
+    expect(stored.ok()).toBe(true)
+    const payload = (await stored.json()) as { items: { type: string }[] }
+    expect(payload.items.some((item) => item.type === 'highlight')).toBe(true)
   })
 
   test('阅读设置可以调整字体与主题', async ({ page }) => {

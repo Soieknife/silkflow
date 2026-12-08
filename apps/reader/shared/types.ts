@@ -66,6 +66,20 @@ export interface Bookmark {
   createdAt: string
 }
 
+export type AnnotationType = 'highlight' | 'underline' | 'note'
+
+export interface Annotation {
+  id: string
+  bookId: string
+  cfi: string
+  type: AnnotationType
+  color: string
+  text: string
+  note: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export interface PublicBook {
   id: string
   title: string
@@ -88,6 +102,8 @@ export interface PublicBook {
   reviewNote: string | null
   /** Set when the requesting user already has this book in their library. */
   myBookId: string | null
+  /** Admin view: how many shelves reference this public file. */
+  readerCount?: number
 }
 
 export interface Review {

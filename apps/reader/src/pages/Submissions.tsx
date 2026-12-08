@@ -2,7 +2,6 @@ import type { PublicBook } from '@shared/types'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
-
 import { BookCover } from '@/components/BookCover'
 import { Icon } from '@/components/icons'
 import {
@@ -17,7 +16,6 @@ import { api } from '@/lib/api'
 import { categoryLabel, formatBytes, formatDate } from '@/lib/format'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { useToast } from '@/lib/toast'
-
 
 const STATUS_META = {
   pending: { label: '审核中', tone: 'warning' as const },
@@ -163,6 +161,7 @@ export function SubmissionsPage() {
       <ConfirmDialog
         open={withdraw !== null}
         title="撤回？"
+        description="提交的文件将被删除。"
         confirmText="确认撤回"
         danger
         loading={working}

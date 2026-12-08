@@ -7,7 +7,6 @@ import {
 } from '@shared/constants'
 import { z } from 'zod'
 
-
 const categoryValues = CATEGORIES.map((item) => item.value) as [
   (typeof CATEGORIES)[number]['value'],
   ...(typeof CATEGORIES)[number]['value'][],
@@ -91,13 +90,30 @@ export const bookmarkSchema = z.object({
   percentage: z.number().min(0).max(1).default(0),
 })
 
+export const annotationSchema = z.object({
+  cfi: z.string().min(1, '阅读位置无效').max(2000),
+  type: z.enum(['highlight', 'underline', 'note']),
+  color: z.string().trim().max(20).default('yellow'),
+  text: z.string().trim().max(2000).default(''),
+  note: z.string().trim().max(2000).optional(),
+})
+
+export const annotationUpdateSchema = z
+  .object({
+    color: z.string().trim().max(20).optional(),
+    note: z.string().trim().max(2000).nullable().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: '没有需要更新的内容',
+  })
+
 export const submitPublicSchema = z.object({
   bookId: z.string().uuid('书籍无效'),
   description: z
     .string()
     .trim()
-    .min(20, '简介至少需要 20 个字')
-    .max(LIMITS.description, '简介过长'),
+    .max(LIMITS.description, '简介过长')
+    .default(''),
   category: z.enum(categoryValues, { message: '请选择分类' }),
   language: z.enum(languageValues, { message: '请选择语言' }),
   tags: z

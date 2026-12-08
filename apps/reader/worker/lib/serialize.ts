@@ -1,8 +1,28 @@
 import type { Book, PublicBook, Review, User } from '@shared/types'
 
-import type { BookRow, PublicBookRow, ReviewRow, UserRow } from '../types'
+import type {
+  AnnotationRow,
+  BookRow,
+  PublicBookRow,
+  ReviewRow,
+  UserRow,
+} from '../types'
 
 import { parseTags } from './utils'
+
+export function toAnnotation(row: AnnotationRow) {
+  return {
+    id: row.id,
+    bookId: row.book_id,
+    cfi: row.cfi,
+    type: row.type,
+    color: row.color,
+    text: row.text,
+    note: row.note,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
 
 export function toUser(row: UserRow): User {
   return {
@@ -58,6 +78,9 @@ export function toPublicBook(
     uploaderName: row.uploader_name,
     reviewNote: options.includeModeration ? row.review_note : null,
     myBookId: row.my_book_id ?? null,
+    ...(row.reader_count !== undefined
+      ? { readerCount: Number(row.reader_count) }
+      : {}),
   }
 }
 

@@ -173,6 +173,19 @@ const paths = {
       <path d="M5 9.5V5h4.5M19 9.5V5h-4.5M5 14.5V19h4.5M19 14.5V19h-4.5" />
     </>
   ),
+  undo: (
+    <>
+      <path d="M4 10h9a5 5 0 1 1-5 5" />
+      <path d="m8 6-4 4 4 4" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="4" y="5" width="16" height="14" rx="2" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path d="m5 17 4.5-4.5L14 17l2-2 3 3" />
+    </>
+  ),
   layout: (
     <>
       <rect x="4" y="5" width="16" height="14" rx="2" />

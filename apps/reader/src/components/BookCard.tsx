@@ -3,7 +3,6 @@ import type { Book } from '@shared/types'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-
 import { BookCover } from './BookCover'
 import { PublishDialog } from './PublishDialog'
 import { Icon } from './icons'
@@ -12,7 +11,6 @@ import { ConfirmDialog, IconButton, ProgressBar } from './ui'
 import { api } from '@/lib/api'
 import { formatPercent, statusLabel } from '@/lib/format'
 import { useToast } from '@/lib/toast'
-
 
 export function BookCard({
   book,
@@ -69,7 +67,9 @@ export function BookCard({
   }
 
   return (
-    <article className={`book-card ${busy ? 'is-busy' : ''}`}>
+    <article
+      className={`book-card ${busy ? 'is-busy' : ''} ${menuOpen ? 'is-menu-open' : ''}`}
+    >
       <button
         type="button"
         className="book-card-open"
@@ -176,6 +176,11 @@ export function BookCard({
       <ConfirmDialog
         open={confirmDelete}
         title="删除这本书？"
+        description={
+          book.source === 'public'
+            ? '仅从书架移除，公共文件保留。'
+            : '文件与阅读进度将被永久删除。'
+        }
         confirmText="删除"
         danger
         loading={busy}

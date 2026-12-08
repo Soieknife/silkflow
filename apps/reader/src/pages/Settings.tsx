@@ -2,7 +2,6 @@ import { LIMITS } from '@shared/constants'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-
 import {
   Badge,
   Button,
@@ -25,7 +24,6 @@ import {
 } from '@/lib/reader-options'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
-
 
 export function SettingsPage() {
   useDocumentTitle('账号与设置')
@@ -365,6 +363,7 @@ export function SettingsPage() {
       <Modal
         open={deleteOpen}
         title="删除账号？"
+        description="书架、阅读进度与书评将被永久删除。"
         onClose={() => setDeleteOpen(false)}
         footer={
           <>

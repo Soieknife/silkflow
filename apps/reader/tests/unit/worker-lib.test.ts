@@ -86,7 +86,7 @@ describe('request validation', () => {
     ).toMatchObject({ success: true, data: { email: 'reader@example.com' } })
   })
 
-  it('requires a meaningful public description', () => {
+  it('allows an empty public description but caps its length', () => {
     const base = {
       bookId: 'a3a3a3a3-1111-4222-8333-444455556666',
       category: 'literature',
@@ -94,14 +94,20 @@ describe('request validation', () => {
       tags: [],
     }
     expect(
-      submitPublicSchema.safeParse({ ...base, description: '太短' }).success,
-    ).toBe(false)
+      submitPublicSchema.safeParse({ ...base, description: '' }).success,
+    ).toBe(true)
     expect(
       submitPublicSchema.safeParse({
         ...base,
-        description: '这是一段足够长的简介，用来描述这本书的内容与适合的读者。',
+        description: '这是一段简介。',
       }).success,
     ).toBe(true)
+    expect(
+      submitPublicSchema.safeParse({
+        ...base,
+        description: 'x'.repeat(5000),
+      }).success,
+    ).toBe(false)
   })
 
   it('validates imports, progress, bookmarks and reports', () => {

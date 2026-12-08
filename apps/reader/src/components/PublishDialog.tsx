@@ -10,7 +10,8 @@ import type { Book } from '@shared/types'
 import { useState } from 'react'
 
 
-import { Button, Field, Input, Modal, Select, Textarea } from './ui'
+import { BookCover } from './BookCover'
+import { Button, Field, Input, Modal, Textarea } from './ui'
 
 import { api } from '@/lib/api'
 
@@ -40,10 +41,6 @@ export function PublishDialog({
       .map((tag) => tag.trim())
       .filter(Boolean)
       .slice(0, LIMITS.tags)
-    if (description.trim().length < 20) {
-      setError('简介至少 20 字')
-      return
-    }
     setLoading(true)
     try {
       await api.submissions.create({
@@ -67,9 +64,9 @@ export function PublishDialog({
   return (
     <Modal
       open={open}
-      title="提交"
+      title="提交到书库"
       onClose={onClose}
-      width={560}
+      width={600}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -82,7 +79,21 @@ export function PublishDialog({
       }
     >
       <div className="stack">
-        <Field label="简介" error={error}>
+        {book ? (
+          <div className="publish-book">
+            <BookCover
+              coverUrl={book.coverUrl}
+              title={book.title}
+              author={book.author}
+            />
+            <div className="publish-book-meta">
+              <strong>{book.title}</strong>
+              <span>{book.author || '—'}</span>
+            </div>
+          </div>
+        ) : null}
+
+        <Field label="简介" optional>
           <Textarea
             rows={5}
             value={description}
@@ -90,39 +101,50 @@ export function PublishDialog({
             onChange={(event) => setDescription(event.target.value)}
           />
         </Field>
-        <div className="grid-2">
-          <Field label="分类">
-            <Select
-              value={category}
-              onChange={(event) => setCategory(event.target.value as Category)}
-            >
-              {CATEGORIES.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="语言">
-            <Select
-              value={language}
-              onChange={(event) => setLanguage(event.target.value as Language)}
-            >
-              {LANGUAGES.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-        <Field label="标签">
+
+        <Field label="分类">
+          <div className="choice-grid">
+            {CATEGORIES.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`choice ${category === item.value ? 'is-active' : ''}`}
+                onClick={() => setCategory(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        <Field label="语言">
+          <div className="segmented">
+            {LANGUAGES.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={language === item.value ? 'is-active' : ''}
+                onClick={() => setLanguage(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        <Field label="标签" optional>
           <Input
             value={tags}
             onChange={(event) => setTags(event.target.value)}
             maxLength={120}
           />
         </Field>
+
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
       </div>
     </Modal>
   )

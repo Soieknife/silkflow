@@ -8,6 +8,7 @@ import {
   createBookViaApi,
   expectToast,
   loginViaUi,
+  apiLogin,
   submitViaApi,
   uniqueEmail,
 } from './helpers'
@@ -41,6 +42,74 @@ test.describe('投稿与审核', () => {
 
     await page.goto('/public')
     await expect(page.locator('.public-card', { hasText: title })).toBeVisible()
+  })
+
+  test('投稿可以不填简介', async ({ request }) => {
+    const email = uniqueEmail('nodesc')
+    await apiSignup(request, { email, name: '无简介作者' })
+    const book = await createBookViaApi(request, {
+      file: EPUB_CN,
+      title: `无简介之书 ${Date.now()}`,
+    })
+    const submission = await submitViaApi(request, book, { description: '' })
+    expect(submission.submission.status).toBe('pending')
+  })
+
+  test('管理员可以彻底删除公共文件', async ({ page, request }) => {
+    const email = uniqueEmail('purge')
+    await apiSignup(request, { email, name: '待清理作者' })
+    const title = `待清理之书 ${Date.now()}`
+    const book = await createBookViaApi(request, {
+      file: EPUB_CN,
+      title,
+      author: '测试作者',
+    })
+    const submission = await submitViaApi(request, book)
+    const publicId = submission.submission.id
+
+    await apiLogin(request, ADMIN.email, ADMIN.password)
+    const approved = await request.post(
+      `/api/admin/submissions/${publicId}/approve`,
+      { data: {} },
+    )
+    expect(approved.ok()).toBe(true)
+
+    await apiLogin(request, email)
+    const added = await request.post(`/api/public/${publicId}/add`)
+    expect(added.ok()).toBe(true)
+
+    await loginViaUi(page, ADMIN.email, ADMIN.password)
+    await page.goto('/admin')
+    await page.getByRole('tab', { name: '书目' }).click()
+    const row = page.locator('tr', { hasText: title }).first()
+    await expect(row).toBeVisible()
+    await row.getByRole('button', { name: '删除', exact: true }).click()
+    await page.getByRole('button', { name: '删除', exact: true }).last().click()
+    await expectToast(page, /已删除/)
+
+    await apiLogin(request, ADMIN.email, ADMIN.password)
+    const gone = await request.get(`/api/public/${publicId}`)
+    expect(gone.status()).toBe(404)
+  })
+
+  test('管理员可以删除用户及其文件', async ({ page, request }) => {
+    const email = uniqueEmail('purgeuser')
+    await apiSignup(request, { email, name: '待删除用户' })
+    await createBookViaApi(request, {
+      file: EPUB_CN,
+      title: `用户文件 ${Date.now()}`,
+    })
+
+    await loginViaUi(page, ADMIN.email, ADMIN.password)
+    await page.goto('/admin')
+    await page.getByRole('tab', { name: '用户' }).click()
+    await page.getByPlaceholder('搜索').fill(email)
+    await page.waitForTimeout(600)
+    const row = page.locator('tr', { hasText: email }).first()
+    await expect(row).toBeVisible()
+    await row.getByRole('button', { name: '删除', exact: true }).click()
+    await page.getByRole('button', { name: '删除', exact: true }).last().click()
+    await expectToast(page, /已删除/)
   })
 
   test('管理员可以退回不合规的投稿', async ({ page, request }) => {

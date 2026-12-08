@@ -1,29 +1,36 @@
-import type { Bookmark } from '@shared/types'
+import type { Annotation, Bookmark } from '@shared/types'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 
-
 import { Icon } from '@/components/icons'
 import {
+  Button,
   ConfirmDialog,
+  Field,
   IconButton,
+  Modal,
   ProgressBar,
   Spinner,
+  Textarea,
 } from '@/components/ui'
 import { api } from '@/lib/api'
 import { formatPercent } from '@/lib/format'
-import { useAsync, useDocumentTitle } from '@/lib/hooks'
+import { useAsync, useDebouncedValue, useDocumentTitle } from '@/lib/hooks'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
 import {
+  ANNOTATION_COLORS,
   EpubEngine,
   READER_THEMES,
   hrefMatches,
   type RelocatedInfo,
+  type SearchHit,
+  type SelectionInfo,
   type TocEntry,
 } from '@/reader/engine'
 
-type Panel = 'none' | 'toc' | 'settings'
+type Panel = 'none' | 'toc' | 'settings' | 'search'
+type PanelTab = 'toc' | 'bookmarks' | 'notes'
 
 const FONT_SIZES = [14, 16, 18, 20, 22, 24, 28]
 const LINE_HEIGHTS = [1.4, 1.6, 1.7, 1.9, 2.1]
@@ -69,8 +76,20 @@ export function ReaderPage() {
   const [location, setLocation] = useState<RelocatedInfo | null>(null)
   const [toc, setToc] = useState<TocEntry[]>([])
   const [panel, setPanel] = useState<Panel>('none')
-  const [panelTab, setPanelTab] = useState<'toc' | 'bookmarks'>('toc')
+  const [panelTab, setPanelTab] = useState<PanelTab>('toc')
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([])
+  const [annotations, setAnnotations] = useState<Annotation[]>([])
+  const [selection, setSelection] = useState<SelectionInfo | null>(null)
+  const [imageSrc, setImageSrc] = useState<string | null>(null)
+  const [historyDepth, setHistoryDepth] = useState(0)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<SearchHit[]>([])
+  const [searching, setSearching] = useState(false)
+  const [noteTarget, setNoteTarget] = useState<SelectionInfo | null>(null)
+  const [noteText, setNoteText] = useState('')
+  const [confirmAnnotationId, setConfirmAnnotationId] = useState<string | null>(
+    null,
+  )
   const [chrome, setChrome] = useState(true)
   const [sync, setSync] = useState<'idle' | 'saving' | 'saved' | 'error'>(
     'idle',
@@ -178,6 +197,13 @@ export function ReaderPage() {
             initialCfi,
             onRelocated: (info) => handleRelocatedRef.current(info),
             onCenterTap: () => setChrome((visible) => !visible),
+            onSelection: (info) => setSelection(info),
+            onImage: (src) => setImageSrc(src),
+            onAnnotationClick: () => {
+              setPanelTab('notes')
+              setPanel('toc')
+            },
+            onHistoryChange: (depth) => setHistoryDepth(depth),
             onError: (error) => console.error('reader error', error),
           },
           settingsRef.current,
@@ -245,7 +271,38 @@ export function ReaderPage() {
       .bookmarks(bookId)
       .then((result) => setBookmarks(result.items))
       .catch(() => undefined)
+    api.books
+      .annotations(bookId)
+      .then((result) => setAnnotations(result.items))
+      .catch(() => undefined)
   }, [bookId])
+
+  useEffect(() => {
+    if (phase === 'ready') engineRef.current?.resetAnnotations(annotations)
+  }, [annotations, phase])
+
+  const debouncedSearch = useDebouncedValue(searchQuery, 350)
+
+  useEffect(() => {
+    if (panel !== 'search' || phase !== 'ready' || !debouncedSearch.trim()) {
+      setSearchResults([])
+      setSearching(false)
+      return
+    }
+    let cancelled = false
+    setSearching(true)
+    void engineRef.current
+      ?.search(debouncedSearch)
+      .then((hits) => {
+        if (!cancelled) setSearchResults(hits)
+      })
+      .finally(() => {
+        if (!cancelled) setSearching(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [debouncedSearch, panel, phase])
 
   useEffect(() => {
     document.body.classList.add('is-reader')
@@ -254,6 +311,11 @@ export function ReaderPage() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setPanel('search')
+        return
+      }
       switch (event.key) {
         case 'ArrowRight':
         case 'ArrowDown':
@@ -268,6 +330,8 @@ export function ReaderPage() {
           break
         case 'Escape':
           setPanel('none')
+          setSelection(null)
+          setNoteTarget(null)
           break
         case 't':
           setPanel((current) => (current === 'toc' ? 'none' : 'toc'))
@@ -313,6 +377,70 @@ export function ReaderPage() {
     }
   }
 
+  const createAnnotation = async (
+    type: Annotation['type'],
+    color: string,
+    note?: string,
+  ) => {
+    const target = noteTarget ?? selection
+    if (!bookId || !target) return
+    try {
+      const result = await api.books.addAnnotation(bookId, {
+        cfi: target.cfi,
+        type,
+        color,
+        text: target.text,
+        note,
+      })
+      setAnnotations((current) => {
+        const exists = current.some((item) => item.id === result.annotation.id)
+        return exists
+          ? current.map((item) =>
+              item.id === result.annotation.id ? result.annotation : item,
+            )
+          : [...current, result.annotation]
+      })
+      engineRef.current?.clearSelection()
+      setSelection(null)
+      setNoteTarget(null)
+      setNoteText('')
+      toast.success('已保存')
+    } catch (error) {
+      toast.error((error as Error).message)
+    }
+  }
+
+  const removeAnnotation = async (annotation: Annotation) => {
+    if (!bookId) return
+    try {
+      await api.books.removeAnnotation(bookId, annotation.id)
+      engineRef.current?.removeAnnotation(annotation)
+      setAnnotations((current) =>
+        current.filter((item) => item.id !== annotation.id),
+      )
+      setConfirmAnnotationId(null)
+    } catch (error) {
+      toast.error((error as Error).message)
+    }
+  }
+
+  const copySelection = async () => {
+    if (!selection) return
+    try {
+      await navigator.clipboard.writeText(selection.text)
+      toast.success('已复制')
+      engineRef.current?.clearSelection()
+      setSelection(null)
+    } catch {
+      toast.error('复制失败')
+    }
+  }
+
+  const jumpTo = (cfi: string) => {
+    void engineRef.current?.goTo(cfi)
+    setPanel('none')
+  }
+
   const toggleFullscreen = async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen()
@@ -344,6 +472,13 @@ export function ReaderPage() {
             label="返回"
             onClick={() => navigate('/library')}
           />
+          {historyDepth > 0 ? (
+            <IconButton
+              name="undo"
+              label="上次位置"
+              onClick={() => void engineRef.current?.goBack()}
+            />
+          ) : null}
           <div className="reader-title">
             <strong>{book?.title ?? '正在打开…'}</strong>
             <span>{location?.chapterLabel ?? book?.author ?? ''}</span>
@@ -357,6 +492,13 @@ export function ReaderPage() {
               setPanelTab('toc')
               setPanel((current) => (current === 'toc' ? 'none' : 'toc'))
             }}
+          />
+          <IconButton
+            name="search"
+            label="搜索"
+            onClick={() =>
+              setPanel((current) => (current === 'search' ? 'none' : 'search'))
+            }
           />
           <IconButton
             name="bookmark"
@@ -475,6 +617,15 @@ export function ReaderPage() {
               >
                 书签 {bookmarks.length > 0 ? `· ${bookmarks.length}` : ''}
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={panelTab === 'notes'}
+                className={panelTab === 'notes' ? 'is-active' : ''}
+                onClick={() => setPanelTab('notes')}
+              >
+                笔记 {annotations.length > 0 ? `· ${annotations.length}` : ''}
+              </button>
             </div>
             <IconButton
               name="close"
@@ -512,32 +663,74 @@ export function ReaderPage() {
             </div>
           ) : (
             <div className="reader-panel-body">
-              {bookmarks.length === 0 ? (
+              {panelTab === 'bookmarks' ? (
+                bookmarks.length === 0 ? (
+                  <p className="reader-panel-empty">—</p>
+                ) : (
+                  <ul className="bookmark-list">
+                    {bookmarks.map((bookmark) => (
+                      <li key={bookmark.id}>
+                        <button
+                          type="button"
+                          className="bookmark-item"
+                          onClick={() => jumpTo(bookmark.cfi)}
+                        >
+                          <span className="bookmark-label">
+                            {bookmark.label || '未命名位置'}
+                          </span>
+                          <span className="bookmark-meta">
+                            {formatPercent(bookmark.percentage)}
+                          </span>
+                        </button>
+                        <IconButton
+                          name="trash"
+                          label="删除书签"
+                          size={16}
+                          onClick={() => setConfirmBookmarkId(bookmark.id)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ) : annotations.length === 0 ? (
                 <p className="reader-panel-empty">—</p>
               ) : (
-                <ul className="bookmark-list">
-                  {bookmarks.map((bookmark) => (
-                    <li key={bookmark.id}>
+                <ul className="annotation-list">
+                  {annotations.map((annotation) => (
+                    <li key={annotation.id}>
                       <button
                         type="button"
-                        className="bookmark-item"
-                        onClick={() => {
-                          void engineRef.current?.goTo(bookmark.cfi)
-                          setPanel('none')
-                        }}
+                        className="annotation-item"
+                        onClick={() => jumpTo(annotation.cfi)}
                       >
-                        <span className="bookmark-label">
-                          {bookmark.label || '未命名位置'}
+                        <span
+                          className="annotation-type"
+                          style={{
+                            color:
+                              ANNOTATION_COLORS[annotation.color]?.stroke ??
+                              ANNOTATION_COLORS.yellow!.stroke,
+                          }}
+                        >
+                          {annotation.type === 'underline'
+                            ? '下划线'
+                            : annotation.type === 'note'
+                              ? '笔记'
+                              : '高亮'}
                         </span>
-                        <span className="bookmark-meta">
-                          {formatPercent(bookmark.percentage)}
+                        <span className="annotation-text">
+                          {annotation.text}
                         </span>
+                        {annotation.note ? (
+                          <span className="annotation-note">
+                            {annotation.note}
+                          </span>
+                        ) : null}
                       </button>
                       <IconButton
                         name="trash"
-                        label="删除书签"
+                        label="删除标记"
                         size={16}
-                        onClick={() => setConfirmBookmarkId(bookmark.id)}
+                        onClick={() => setConfirmAnnotationId(annotation.id)}
                       />
                     </li>
                   ))}
@@ -545,6 +738,54 @@ export function ReaderPage() {
               )}
             </div>
           )}
+        </aside>
+      ) : null}
+
+      {panel === 'search' ? (
+        <aside className="reader-panel reader-panel-left" aria-label="搜索">
+          <div className="reader-panel-head">
+            <h2>搜索</h2>
+            <IconButton
+              name="close"
+              label="关闭搜索"
+              onClick={() => setPanel('none')}
+            />
+          </div>
+          <div className="reader-search">
+            <input
+              autoFocus
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="搜索"
+              aria-label="书内搜索"
+            />
+          </div>
+          <div className="reader-panel-body">
+            {searching ? (
+              <p className="reader-panel-empty">…</p>
+            ) : searchResults.length === 0 ? (
+              <p className="reader-panel-empty">{debouncedSearch ? '—' : ''}</p>
+            ) : (
+              <ul className="search-results">
+                {searchResults.map((hit, index) => (
+                  <li key={`${hit.cfi}-${index}`}>
+                    <button
+                      type="button"
+                      className="search-result"
+                      onClick={() => jumpTo(hit.cfi)}
+                    >
+                      {hit.label ? (
+                        <span className="search-result-label">{hit.label}</span>
+                      ) : null}
+                      <span className="search-result-excerpt">
+                        {hit.excerpt}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </aside>
       ) : null}
 
@@ -694,7 +935,7 @@ export function ReaderPage() {
       <ConfirmDialog
         open={confirmBookmarkId !== null}
         title="删除书签？"
-
+        description="不影响阅读进度。"
         confirmText="删除"
         danger
         onCancel={() => setConfirmBookmarkId(null)}
@@ -702,6 +943,100 @@ export function ReaderPage() {
           confirmBookmarkId ? void removeBookmark(confirmBookmarkId) : undefined
         }
       />
+
+      <ConfirmDialog
+        open={confirmAnnotationId !== null}
+        title="删除标记？"
+        description="高亮与笔记将一并移除。"
+        confirmText="删除"
+        danger
+        onCancel={() => setConfirmAnnotationId(null)}
+        onConfirm={() => {
+          const annotation = annotations.find(
+            (item) => item.id === confirmAnnotationId,
+          )
+          if (annotation) void removeAnnotation(annotation)
+        }}
+      />
+
+      {selection ? (
+        <div
+          className="selection-menu"
+          style={{
+            left: Math.min(
+              Math.max(8, selection.rect.left),
+              window.innerWidth - 250,
+            ),
+            top: Math.max(8, selection.rect.top - 46),
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => void createAnnotation('highlight', 'yellow')}
+          >
+            高亮
+          </button>
+          <button
+            type="button"
+            onClick={() => void createAnnotation('underline', 'green')}
+          >
+            下划线
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setNoteTarget(selection)
+              setNoteText('')
+              setSelection(null)
+            }}
+          >
+            笔记
+          </button>
+          <button type="button" onClick={() => void copySelection()}>
+            复制
+          </button>
+        </div>
+      ) : null}
+
+      <Modal
+        open={imageSrc !== null}
+        title="图片"
+        width={900}
+        onClose={() => setImageSrc(null)}
+      >
+        {imageSrc ? (
+          <img className="reader-image" src={imageSrc} alt="" />
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={noteTarget !== null}
+        title="笔记"
+        onClose={() => setNoteTarget(null)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setNoteTarget(null)}>
+              取消
+            </Button>
+            <Button
+              disabled={!noteText.trim()}
+              onClick={() =>
+                void createAnnotation('note', 'yellow', noteText.trim())
+              }
+            >
+              保存
+            </Button>
+          </>
+        }
+      >
+        <Field label="内容">
+          <Textarea
+            rows={4}
+            value={noteText}
+            onChange={(event) => setNoteText(event.target.value)}
+          />
+        </Field>
+      </Modal>
     </div>
   )
 }

@@ -8,7 +8,6 @@ import type {
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-
 import { BookCover } from '@/components/BookCover'
 import { Icon } from '@/components/icons'
 import {
@@ -29,7 +28,6 @@ import { api } from '@/lib/api'
 import { formatBytes, formatDate } from '@/lib/format'
 import { useAsync, useDebouncedValue, useDocumentTitle } from '@/lib/hooks'
 import { useToast } from '@/lib/toast'
-
 
 type AdminTab =
   'overview' | 'moderation' | 'catalog' | 'users' | 'reports' | 'audit'
@@ -423,6 +421,7 @@ function CatalogTab({
   const debounced = useDebouncedValue(query, 350)
   const [page, setPage] = useState(1)
   const [removeTarget, setRemoveTarget] = useState<PublicBook | null>(null)
+  const [purgeTarget, setPurgeTarget] = useState<PublicBook | null>(null)
   const [note, setNote] = useState('')
   const [working, setWorking] = useState(false)
 
@@ -441,6 +440,26 @@ function CatalogTab({
       toast.success('已下架')
       setRemoveTarget(null)
       setNote('')
+      list.reload()
+      onChanged()
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  const purge = async () => {
+    if (!purgeTarget) return
+    setWorking(true)
+    try {
+      const result = await api.admin.purgeSubmission(purgeTarget.id)
+      toast.success(
+        result.removedBooks > 0
+          ? `已删除（移除 ${result.removedBooks} 个书架）`
+          : '已删除',
+      )
+      setPurgeTarget(null)
       list.reload()
       onChanged()
     } catch (error) {
@@ -530,18 +549,27 @@ function CatalogTab({
                     {formatDate(item.publishedAt ?? item.createdAt)}
                   </td>
                   <td>
-                    {item.status === 'approved' ? (
+                    <div className="table-actions">
+                      {item.status === 'approved' ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setRemoveTarget(item)
+                            setNote('')
+                          }}
+                        >
+                          下架
+                        </Button>
+                      ) : null}
                       <Button
                         size="sm"
                         variant="danger"
-                        onClick={() => {
-                          setRemoveTarget(item)
-                          setNote('')
-                        }}
+                        onClick={() => setPurgeTarget(item)}
                       >
-                        下架
+                        删除
                       </Button>
-                    ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -585,6 +613,21 @@ function CatalogTab({
           />
         </Field>
       </Modal>
+
+      <ConfirmDialog
+        open={purgeTarget !== null}
+        title="删除文件？"
+        description={
+          purgeTarget
+            ? `将从对象存储删除《${purgeTarget.title}》及封面；${purgeTarget.readerCount ?? 0} 个书架会一并移除。此操作不可恢复。`
+            : undefined
+        }
+        confirmText={working ? '删除中…' : '删除'}
+        danger
+        loading={working}
+        onCancel={() => setPurgeTarget(null)}
+        onConfirm={() => void purge()}
+      />
     </div>
   )
 }
@@ -607,6 +650,7 @@ function UsersTab({
     user: AdminUser
     patch: { role?: string; status?: string }
   } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null)
   const [working, setWorking] = useState(false)
 
   useEffect(() => setPage(1), [debounced, status, refreshKey])
@@ -628,6 +672,26 @@ function UsersTab({
       await api.admin.updateUser(pending.user.id, pending.patch)
       toast.success('已更新')
       setPending(null)
+      list.reload()
+      onChanged()
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  const deleteUser = async () => {
+    if (!deleteTarget) return
+    setWorking(true)
+    try {
+      const result = await api.admin.deleteUser(deleteTarget.id)
+      toast.success(
+        result.removedBooks > 0
+          ? `已删除（移除 ${result.removedBooks} 个书架）`
+          : '已删除',
+      )
+      setDeleteTarget(null)
       list.reload()
       onChanged()
     } catch (error) {
@@ -746,6 +810,13 @@ function UsersTab({
                       >
                         {user.status === 'banned' ? '解封' : '封禁'}
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => setDeleteTarget(user)}
+                      >
+                        删除
+                      </Button>
                     </div>
                   </td>
                 </tr>
@@ -780,6 +851,21 @@ function UsersTab({
         loading={working}
         onCancel={() => setPending(null)}
         onConfirm={apply}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="删除用户？"
+        description={
+          deleteTarget
+            ? `将永久删除 ${deleteTarget.name} 的书籍、文件与书评，账号无法恢复。`
+            : undefined
+        }
+        confirmText={working ? '删除中…' : '删除'}
+        danger
+        loading={working}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void deleteUser()}
       />
     </div>
   )

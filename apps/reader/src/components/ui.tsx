@@ -12,6 +12,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
+import { createPortal } from 'react-dom'
 
 import { Icon, type IconName } from './icons'
 
@@ -468,6 +469,8 @@ interface ModalProps {
   children?: ReactNode
   footer?: ReactNode
   width?: number
+  icon?: IconName
+  tone?: 'default' | 'danger'
 }
 
 export function Modal({
@@ -478,6 +481,8 @@ export function Modal({
   children,
   footer,
   width = 480,
+  icon,
+  tone = 'default',
 }: ModalProps) {
   const headingId = useId()
   const panel = useRef<HTMLDivElement>(null)
@@ -516,21 +521,28 @@ export function Modal({
 
   if (!open) return null
 
-  return (
+  return createPortal(
     <div
       className="modal-overlay"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
       <div
         ref={panel}
-        className="modal"
+        className={`modal ${tone === 'danger' ? 'modal-danger' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
         style={{ maxWidth: width }}
       >
         <div className="modal-head">
-          <div>
+          {icon ? (
+            <span
+              className={`modal-icon ${tone === 'danger' ? 'is-danger' : ''}`}
+            >
+              <Icon name={icon} size={19} />
+            </span>
+          ) : null}
+          <div className="modal-heading">
             <h2 id={headingId}>{title}</h2>
             {description ? <p>{description}</p> : null}
           </div>
@@ -539,7 +551,8 @@ export function Modal({
         {children ? <div className="modal-body">{children}</div> : null}
         {footer ? <div className="modal-foot">{footer}</div> : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -567,6 +580,8 @@ export function ConfirmDialog({
       open={open}
       title={title}
       description={description}
+      icon="alert"
+      tone={danger ? 'danger' : 'default'}
       onClose={onCancel}
       footer={
         <>

@@ -3,7 +3,6 @@ import type { Review } from '@shared/types'
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 
-
 import { BookCover } from '@/components/BookCover'
 import { Icon } from '@/components/icons'
 import {
@@ -31,7 +30,6 @@ import {
 } from '@/lib/format'
 import { useAsync, useDocumentTitle } from '@/lib/hooks'
 import { useToast } from '@/lib/toast'
-
 
 export function PublicDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -204,7 +202,9 @@ export function PublicDetailPage() {
             <strong>{ratingLabel(item.rating)}</strong>
           </div>
 
-          <p className="detail-description">{item.description}</p>
+          {item.description ? (
+            <p className="detail-description">{item.description}</p>
+          ) : null}
 
           <div className="detail-actions">
             {item.myBookId ? (

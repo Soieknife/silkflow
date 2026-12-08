@@ -1,4 +1,3 @@
-
 import { BOOK_STATUSES, LIMITS } from '@shared/constants'
 import type { Bookmark, Page } from '@shared/types'
 import { Hono } from 'hono'
@@ -14,7 +13,7 @@ import {
   parseBody,
   readJson,
 } from '../lib/http'
-import { toBook } from '../lib/serialize'
+import { toAnnotation, toBook } from '../lib/serialize'
 import { requireUser } from '../lib/session'
 import {
   deleteObjectIfUnreferenced,
@@ -23,12 +22,14 @@ import {
 } from '../lib/storage'
 import { likePattern } from '../lib/utils'
 import {
+  annotationSchema,
+  annotationUpdateSchema,
   importBookSchema,
   bookmarkSchema,
   bookUpdateSchema,
   progressSchema,
 } from '../lib/validate'
-import type { AppContext, AppEnv, BookRow } from '../types'
+import type { AnnotationRow, AppContext, AppEnv, BookRow } from '../types'
 
 const books = new Hono<AppEnv>()
 
@@ -446,6 +447,135 @@ books.delete('/:id/bookmarks/:bookmarkId', async (c) => {
     'DELETE FROM bookmarks WHERE id = ? AND book_id = ? AND user_id = ?',
   )
     .bind(c.req.param('bookmarkId'), bookId, user.id)
+    .run()
+  return c.json({ ok: true })
+})
+
+/* ------------------------------------------------------------- annotations */
+
+books.get('/:id/annotations', async (c) => {
+  const user = requireUser(c)
+  const bookId = c.req.param('id')
+  await loadOwnedBook(c, bookId)
+
+  const rows = await c.env.DB.prepare(
+    `SELECT * FROM annotations WHERE book_id = ? AND user_id = ?
+      ORDER BY created_at ASC`,
+  )
+    .bind(bookId, user.id)
+    .all<AnnotationRow>()
+
+  return c.json({ items: (rows.results ?? []).map(toAnnotation) })
+})
+
+books.post('/:id/annotations', async (c) => {
+  assertSameOrigin(c)
+  const user = requireUser(c)
+  const bookId = c.req.param('id')
+  await loadOwnedBook(c, bookId)
+  const input = parseBody(annotationSchema, await readJson(c))
+
+  const existing = await c.env.DB.prepare(
+    'SELECT * FROM annotations WHERE book_id = ? AND cfi = ?',
+  )
+    .bind(bookId, input.cfi)
+    .first<AnnotationRow>()
+
+  const now = nowIso()
+  if (existing) {
+    await c.env.DB.prepare(
+      `UPDATE annotations SET type = ?, color = ?, text = ?, note = ?, updated_at = ?
+        WHERE id = ? AND user_id = ?`,
+    )
+      .bind(
+        input.type,
+        input.color,
+        input.text,
+        input.note ?? null,
+        now,
+        existing.id,
+        user.id,
+      )
+      .run()
+    const updated = await c.env.DB.prepare(
+      'SELECT * FROM annotations WHERE id = ?',
+    )
+      .bind(existing.id)
+      .first<AnnotationRow>()
+    return c.json({ annotation: updated ? toAnnotation(updated) : null })
+  }
+
+  const id = crypto.randomUUID()
+  await c.env.DB.prepare(
+    `INSERT INTO annotations (id, book_id, user_id, cfi, type, color, text, note, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      id,
+      bookId,
+      user.id,
+      input.cfi,
+      input.type,
+      input.color,
+      input.text,
+      input.note ?? null,
+      now,
+      now,
+    )
+    .run()
+
+  const saved = await c.env.DB.prepare('SELECT * FROM annotations WHERE id = ?')
+    .bind(id)
+    .first<AnnotationRow>()
+  return c.json({ annotation: saved ? toAnnotation(saved) : null }, 201)
+})
+
+books.patch('/:id/annotations/:annotationId', async (c) => {
+  assertSameOrigin(c)
+  const user = requireUser(c)
+  const bookId = c.req.param('id')
+  await loadOwnedBook(c, bookId)
+  const input = parseBody(annotationUpdateSchema, await readJson(c))
+
+  const sets: string[] = []
+  const params: (string | number | null)[] = []
+  if (input.color !== undefined) {
+    sets.push('color = ?')
+    params.push(input.color)
+  }
+  if (input.note !== undefined) {
+    sets.push('note = ?')
+    params.push(input.note)
+  }
+  sets.push('updated_at = ?')
+  params.push(nowIso())
+  params.push(c.req.param('annotationId'))
+  params.push(bookId)
+  params.push(user.id)
+
+  await c.env.DB.prepare(
+    `UPDATE annotations SET ${sets.join(', ')}
+      WHERE id = ? AND book_id = ? AND user_id = ?`,
+  )
+    .bind(...params)
+    .run()
+
+  const saved = await c.env.DB.prepare('SELECT * FROM annotations WHERE id = ?')
+    .bind(c.req.param('annotationId'))
+    .first<AnnotationRow>()
+  return c.json({ annotation: saved ? toAnnotation(saved) : null })
+})
+
+books.delete('/:id/annotations/:annotationId', async (c) => {
+  assertSameOrigin(c)
+  const user = requireUser(c)
+  const bookId = c.req.param('id')
+  await loadOwnedBook(c, bookId)
+
+  await c.env.DB.prepare(
+    'DELETE FROM annotations WHERE id = ? AND book_id = ? AND user_id = ?',
+  )
+    .bind(c.req.param('annotationId'), bookId, user.id)
     .run()
   return c.json({ ok: true })
 })

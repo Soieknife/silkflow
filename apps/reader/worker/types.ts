@@ -1,7 +1,6 @@
 import type { User } from '@shared/types'
 import type { Context } from 'hono'
 
-
 import type { Env } from './env'
 
 export interface AppVariables {
@@ -78,6 +77,20 @@ export interface PublicBookRow {
   rating_sum: number
   rating_count: number
   my_book_id?: string | null
+  reader_count?: number
+}
+
+export interface AnnotationRow {
+  id: string
+  book_id: string
+  user_id: string
+  cfi: string
+  type: 'highlight' | 'underline' | 'note'
+  color: string
+  text: string
+  note: string | null
+  created_at: string
+  updated_at: string
 }
 
 export interface ReviewRow {

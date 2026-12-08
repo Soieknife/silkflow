@@ -1,9 +1,8 @@
-import type { ReaderSettings } from '@shared/types'
+import type { Annotation, ReaderSettings } from '@shared/types'
 
 import ePub from '@silkflow/epubjs'
 import type { Book, Rendition } from '@silkflow/epubjs'
 import { RenditionSpread } from '@silkflow/epubjs/types/rendition'
-
 
 export interface ThemeColors {
   background: string
@@ -49,6 +48,19 @@ export interface RelocatedInfo {
   atEnd: boolean
 }
 
+export interface SelectionInfo {
+  cfi: string
+  text: string
+  rect: { left: number; top: number; width: number; height: number }
+}
+
+export interface SearchHit {
+  cfi: string
+  excerpt: string
+  label: string
+  href: string
+}
+
 interface NavItemLike {
   id?: string
   href?: string
@@ -63,6 +75,10 @@ interface EngineOptions {
   onRelocated?: (info: RelocatedInfo) => void
   onRendered?: () => void
   onCenterTap?: () => void
+  onSelection?: (info: SelectionInfo | null) => void
+  onImage?: (src: string) => void
+  onAnnotationClick?: (annotation: Annotation) => void
+  onHistoryChange?: (depth: number) => void
   onError?: (error: Error) => void
 }
 
@@ -98,6 +114,7 @@ export class EpubEngine {
   private tocItems: TocEntry[] = []
   private destroyed = false
   private firstContentIndex = 0
+  private history: string[] = []
   readonly options: EngineOptions
   private settings: ReaderSettings
 
@@ -233,6 +250,7 @@ export class EpubEngine {
 
   private reportLocation(rawLocation: unknown) {
     if (this.destroyed) return
+    this.options.onSelection?.(null)
     const location = rawLocation as
       | {
           start?: {
@@ -324,18 +342,79 @@ export class EpubEngine {
     const doc = contents.document
     if (!doc) return
 
-    const interactive = (target: EventTarget | null): boolean => {
-      const element = target as HTMLElement | null
-      if (!element) return false
-      return Boolean(
-        element.closest('a, button, input, textarea, select, label'),
-      )
+    const reportSelection = () => {
+      const selection = doc.getSelection()
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        this.options.onSelection?.(null)
+        return
+      }
+      const text = selection.toString().trim()
+      if (!text) {
+        this.options.onSelection?.(null)
+        return
+      }
+      try {
+        const range = selection.getRangeAt(0)
+        const cfi = contents.cfiFromRange?.(range)
+        if (!cfi) return
+        const rect = range.getBoundingClientRect()
+        const frame = doc.defaultView?.frameElement as Element | null
+        const frameRect = frame?.getBoundingClientRect()
+        this.options.onSelection?.({
+          cfi,
+          text: text.slice(0, 1000),
+          rect: {
+            left: (frameRect?.left ?? 0) + rect.left,
+            top: (frameRect?.top ?? 0) + rect.top,
+            width: rect.width,
+            height: rect.height,
+          },
+        })
+      } catch {
+        this.options.onSelection?.(null)
+      }
     }
 
+    doc.addEventListener('mouseup', () => {
+      window.setTimeout(reportSelection, 30)
+    })
+    doc.addEventListener(
+      'touchend',
+      () => {
+        window.setTimeout(reportSelection, 60)
+      },
+      { passive: true },
+    )
+
     doc.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null
+      const image = target?.closest('img') as HTMLImageElement | null
+      if (image?.src) {
+        event.preventDefault()
+        this.options.onImage?.(image.src)
+        return
+      }
+
+      const anchor = target?.closest('a') as HTMLAnchorElement | null
+      if (anchor) {
+        const href = anchor.getAttribute('href') ?? ''
+        if (/^https?:/i.test(anchor.href)) {
+          event.preventDefault()
+          window.open(anchor.href, '_blank', 'noopener,noreferrer')
+          return
+        }
+        if (href && !href.startsWith('#')) this.pushHistory()
+        return
+      }
+
       const selection = doc.getSelection()
-      if (selection && selection.toString().length > 0) return
-      if (interactive(event.target)) return
+      if (selection && selection.toString().length > 0) {
+        reportSelection()
+        return
+      }
+      this.options.onSelection?.(null)
+      if (target?.closest('button, input, textarea, select, label')) return
+
       const width = doc.documentElement.clientWidth || window.innerWidth
       const x = event.clientX
       if (x < width * 0.3) this.prev()
@@ -393,11 +472,191 @@ export class EpubEngine {
   }
 
   async goTo(target: string) {
+    this.pushHistory()
     try {
       await this.rendition?.display(target)
     } catch {
       // invalid target (removed section)
     }
+  }
+
+  async goBack(): Promise<boolean> {
+    const previous = this.history.pop()
+    if (!previous) return false
+    try {
+      await this.rendition?.display(previous)
+    } catch {
+      // stale location
+    }
+    this.options.onHistoryChange?.(this.history.length)
+    return true
+  }
+
+  get historyDepth(): number {
+    return this.history.length
+  }
+
+  private currentCfi(): string | null {
+    try {
+      const location = this.rendition?.currentLocation() as
+        { start?: { cfi?: string } } | undefined
+      return location?.start?.cfi ?? null
+    } catch {
+      return null
+    }
+  }
+
+  private pushHistory() {
+    const cfi = this.currentCfi()
+    if (!cfi) return
+    if (this.history[this.history.length - 1] === cfi) return
+    this.history.push(cfi)
+    if (this.history.length > 30) this.history.shift()
+    this.options.onHistoryChange?.(this.history.length)
+  }
+
+  /* ------------------------------------------------------------ annotations */
+
+  setAnnotations(items: Annotation[]) {
+    for (const annotation of items) this.addAnnotation(annotation)
+  }
+
+  resetAnnotations(items: Annotation[]) {
+    for (const annotation of this.renderedAnnotations) {
+      this.removeAnnotation(annotation)
+    }
+    this.renderedAnnotations = []
+    this.setAnnotations(items)
+  }
+
+  private renderedAnnotations: Annotation[] = []
+
+  addAnnotation(annotation: Annotation) {
+    if (!this.rendition) return
+    if (this.renderedAnnotations.some((item) => item.id === annotation.id)) {
+      return
+    }
+    const annotations = (
+      this.rendition as unknown as {
+        annotations?: {
+          highlight: (...args: unknown[]) => unknown
+          underline: (...args: unknown[]) => unknown
+          remove: (cfi: string, type: string) => unknown
+        }
+      }
+    ).annotations
+    if (!annotations) return
+
+    const palette =
+      ANNOTATION_COLORS[annotation.color] ?? ANNOTATION_COLORS.yellow!
+    const underline = annotation.type === 'underline'
+    const styles = underline
+      ? { stroke: palette.stroke, 'stroke-width': '2px' }
+      : { fill: palette.fill }
+
+    const callback = () => this.options.onAnnotationClick?.(annotation)
+    try {
+      if (underline) {
+        annotations.underline(
+          annotation.cfi,
+          { id: annotation.id },
+          callback,
+          'silkflow-annotation',
+          styles,
+        )
+      } else {
+        annotations.highlight(
+          annotation.cfi,
+          { id: annotation.id },
+          callback,
+          'silkflow-annotation',
+          styles,
+        )
+      }
+      this.renderedAnnotations.push(annotation)
+    } catch {
+      // malformed CFI or section unloaded
+    }
+  }
+
+  removeAnnotation(annotation: Annotation) {
+    const annotations = (
+      this.rendition as unknown as {
+        annotations?: { remove: (cfi: string, type: string) => unknown }
+      }
+    ).annotations
+    this.renderedAnnotations = this.renderedAnnotations.filter(
+      (item) => item.id !== annotation.id,
+    )
+    if (!annotations) return
+    try {
+      annotations.remove(
+        annotation.cfi,
+        annotation.type === 'underline' ? 'underline' : 'highlight',
+      )
+    } catch {
+      // ignore
+    }
+  }
+
+  clearSelection() {
+    try {
+      for (const contents of this.rendition?.getContents() ?? []) {
+        ;(contents as unknown as { window?: Window }).window
+          ?.getSelection()
+          ?.removeAllRanges()
+      }
+    } catch {
+      // ignore
+    }
+    this.options.onSelection?.(null)
+  }
+
+  /* ----------------------------------------------------------------- search */
+
+  async search(query: string): Promise<SearchHit[]> {
+    const keyword = query.trim()
+    if (!keyword || !this.book) return []
+    const book = this.book as unknown as {
+      spine?: {
+        spineItems?: {
+          href?: string
+          contents?: unknown
+          load: (request: unknown) => Promise<unknown>
+          find: (query: string) => { cfi?: string; excerpt?: string }[]
+        }[]
+      }
+      load: (path: string) => Promise<unknown>
+    }
+    const sections = book.spine?.spineItems ?? []
+    const hits: SearchHit[] = []
+
+    for (const section of sections) {
+      if (this.destroyed || hits.length >= 200) break
+      try {
+        if (!section.contents) {
+          await section.load(book.load.bind(book))
+        }
+        const matches = section.find(keyword) ?? []
+        const label =
+          this.tocItems.find((item) =>
+            hrefMatches(item.href, section.href ?? ''),
+          )?.label ?? ''
+        for (const match of matches.slice(0, 30)) {
+          if (!match.cfi) continue
+          hits.push({
+            cfi: match.cfi,
+            excerpt: match.excerpt ?? '',
+            label,
+            href: section.href ?? '',
+          })
+        }
+      } catch {
+        // skip unreadable section
+      }
+    }
+
+    return hits
   }
 
   currentLocation(): { cfi: string; percentage: number } | null {
@@ -432,4 +691,15 @@ export class EpubEngine {
 interface ContentLike {
   document?: Document
   addStylesheetCss?: (css: string, key: string) => boolean
+  cfiFromRange?: (range: Range) => string
+}
+
+export const ANNOTATION_COLORS: Record<
+  string,
+  { fill: string; stroke: string }
+> = {
+  yellow: { fill: 'rgba(214, 178, 72, 0.38)', stroke: '#b08235' },
+  green: { fill: 'rgba(88, 150, 110, 0.3)', stroke: '#3d6a4f' },
+  blue: { fill: 'rgba(88, 124, 180, 0.3)', stroke: '#3d5a8a' },
+  pink: { fill: 'rgba(190, 105, 130, 0.3)', stroke: '#8a3d55' },
 }

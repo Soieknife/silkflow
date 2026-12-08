@@ -1,4 +1,3 @@
-
 import type {
   AdminOverview,
   AdminUser,
@@ -8,7 +7,6 @@ import type {
   Report,
 } from '@shared/types'
 import { Hono } from 'hono'
-
 
 import { audit } from '../lib/audit'
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors'
@@ -178,7 +176,9 @@ admin.get('/submissions', async (c) => {
     .first<{ n: number }>()
 
   const rows = await c.env.DB.prepare(
-    `SELECT pb.* FROM public_books pb WHERE ${where}
+    `SELECT pb.*,
+       (SELECT COUNT(*) FROM books b WHERE b.public_book_id = pb.id) AS reader_count
+       FROM public_books pb WHERE ${where}
       ORDER BY CASE pb.status WHEN 'pending' THEN 0 ELSE 1 END, pb.created_at DESC
       LIMIT ? OFFSET ?`,
   )
@@ -290,6 +290,36 @@ admin.post('/submissions/:id/remove', async (c) => {
   return c.json({
     submission: toPublicBook(updated, { includeModeration: true }),
   })
+})
+
+admin.delete('/submissions/:id', async (c) => {
+  assertSameOrigin(c)
+  requireAdmin(c)
+  const row = await loadSubmission(c, c.req.param('id'))
+
+  const readers = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM books WHERE public_book_id = ?',
+  )
+    .bind(row.id)
+    .first<{ n: number }>()
+  const removedBooks = Number(readers?.n ?? 0)
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM books WHERE public_book_id = ?').bind(row.id),
+    c.env.DB.prepare(
+      `DELETE FROM reports WHERE (target_type = 'public_book' AND target_id = ?)
+         OR (target_type = 'review' AND target_id IN
+              (SELECT id FROM reviews WHERE public_book_id = ?))`,
+    ).bind(row.id, row.id),
+    c.env.DB.prepare('DELETE FROM public_books WHERE id = ?').bind(row.id),
+  ])
+
+  await deleteObjects(c, [row.file_key, row.cover_key])
+  await audit(c, 'admin.purge', 'public_book', row.id, {
+    removedBooks,
+    title: row.title,
+  })
+  return c.json({ ok: true, removedBooks })
 })
 
 /* --------------------------------------------------------------------- users */
@@ -408,6 +438,81 @@ admin.patch('/users/:id', async (c) => {
         }
       : null,
   })
+})
+
+admin.delete('/users/:id', async (c) => {
+  assertSameOrigin(c)
+  const admin_ = requireAdmin(c)
+  const targetId = c.req.param('id')
+  if (targetId === admin_.id) throw badRequest('不能删除自己的账号')
+
+  const target = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<UserRow>()
+  if (!target) throw notFound('用户不存在')
+
+  if (target.role === 'admin') {
+    const admins = await c.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND status = 'active'",
+    ).first<{ n: number }>()
+    if (Number(admins?.n ?? 0) <= 1) throw forbidden('至少需要保留一名管理员')
+  }
+
+  const books = await c.env.DB.prepare(
+    'SELECT file_key, cover_key, shared FROM books WHERE user_id = ?',
+  )
+    .bind(target.id)
+    .all<{ file_key: string; cover_key: string | null; shared: number }>()
+
+  const publicBooks = await c.env.DB.prepare(
+    'SELECT file_key, cover_key FROM public_books WHERE uploader_id = ?',
+  )
+    .bind(target.id)
+    .all<{ file_key: string; cover_key: string | null }>()
+
+  const shelf = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM books WHERE public_book_id IN (SELECT id FROM public_books WHERE uploader_id = ?)',
+  )
+    .bind(target.id)
+    .first<{ n: number }>()
+  const removedBooks = Number(shelf?.n ?? 0)
+
+  const keys: string[] = []
+  for (const book of books.results ?? []) {
+    if (!book.shared) {
+      keys.push(book.file_key)
+      if (book.cover_key) keys.push(book.cover_key)
+    }
+  }
+  for (const row of publicBooks.results ?? []) {
+    keys.push(row.file_key)
+    if (row.cover_key) keys.push(row.cover_key)
+  }
+
+  await deleteObjects(c, keys)
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      'DELETE FROM books WHERE public_book_id IN (SELECT id FROM public_books WHERE uploader_id = ?)',
+    ).bind(target.id),
+    c.env.DB.prepare(
+      `DELETE FROM reports WHERE
+        (target_type = 'public_book' AND target_id IN
+          (SELECT id FROM public_books WHERE uploader_id = ?))
+        OR (target_type = 'review' AND target_id IN
+          (SELECT id FROM reviews WHERE public_book_id IN
+            (SELECT id FROM public_books WHERE uploader_id = ?)))`,
+    ).bind(target.id, target.id),
+    c.env.DB.prepare('DELETE FROM public_books WHERE uploader_id = ?').bind(
+      target.id,
+    ),
+    c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(target.id),
+  ])
+  await audit(c, 'admin.user.delete', 'user', target.id, {
+    email: target.email,
+    removedFiles: keys.length,
+    removedBooks,
+  })
+  return c.json({ ok: true, removedFiles: keys.length, removedBooks })
 })
 
 /* ------------------------------------------------------------------- reports */

@@ -1,6 +1,7 @@
 import type {
   AdminOverview,
   AdminUser,
+  Annotation,
   AuditEntry,
   Book,
   Bookmark,
@@ -412,6 +413,35 @@ export const api = {
       request<{ ok: boolean }>(`/api/books/${id}/bookmarks/${bookmarkId}`, {
         method: 'DELETE',
       }),
+    annotations: (id: string) =>
+      request<{ items: Annotation[] }>(`/api/books/${id}/annotations`),
+    addAnnotation: (
+      id: string,
+      input: {
+        cfi: string
+        type: Annotation['type']
+        color?: string
+        text?: string
+        note?: string
+      },
+    ) =>
+      request<{ annotation: Annotation }>(`/api/books/${id}/annotations`, {
+        method: 'POST',
+        body: input,
+      }),
+    updateAnnotation: (
+      id: string,
+      annotationId: string,
+      input: { color?: string; note?: string | null },
+    ) =>
+      request<{ annotation: Annotation }>(
+        `/api/books/${id}/annotations/${annotationId}`,
+        { method: 'PATCH', body: input },
+      ),
+    removeAnnotation: (id: string, annotationId: string) =>
+      request<{ ok: boolean }>(`/api/books/${id}/annotations/${annotationId}`, {
+        method: 'DELETE',
+      }),
     fileUrl: (id: string) => `/api/books/${id}/file`,
   },
 
@@ -501,6 +531,11 @@ export const api = {
         `/api/admin/submissions/${id}/remove`,
         { method: 'POST', body: { note } },
       ),
+    purgeSubmission: (id: string) =>
+      request<{ ok: boolean; removedBooks: number }>(
+        `/api/admin/submissions/${id}`,
+        { method: 'DELETE' },
+      ),
     users: (params: {
       q?: string
       status?: string
@@ -515,6 +550,13 @@ export const api = {
         method: 'PATCH',
         body: input,
       }),
+    deleteUser: (id: string) =>
+      request<{ ok: boolean; removedFiles: number; removedBooks: number }>(
+        `/api/admin/users/${id}`,
+        {
+          method: 'DELETE',
+        },
+      ),
     reports: (params: { status?: string; page?: number; pageSize?: number }) =>
       request<Page<Report>>(`/api/admin/reports${query(params)}`),
     resolveReport: (id: string, action: string, note?: string) =>

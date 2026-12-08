@@ -115,6 +115,13 @@ export class EpubEngine {
   private destroyed = false
   private firstContentIndex = 0
   private history: string[] = []
+  private resizeObserver: ResizeObserver | null = null
+  private resizeTimer: number | undefined
+  private lastSize = { width: 0, height: 0 }
+  private currentIndex = 0
+  private currentPage = 1
+  private currentTotal = 1
+  private bouncing = false
   readonly options: EngineOptions
   private settings: ReaderSettings
 
@@ -134,15 +141,21 @@ export class EpubEngine {
 
     // Wait for packaging (spine + manifest) before touching spine items.
     await (book as unknown as { opened?: Promise<unknown> }).opened
+    this.normaliseDirection(book)
 
+    const scrolled = this.options.flow === 'scrolled'
     const rendition = book.renderTo(this.options.container, {
       width: '100%',
       height: '100%',
-      flow: this.options.flow === 'scrolled' ? 'scrolled' : 'paginated',
-      spread: RenditionSpread.Auto,
+      manager: scrolled ? 'continuous' : 'default',
+      flow: scrolled ? 'scrolled' : 'paginated',
+      spread: RenditionSpread.None,
+      minSpreadWidth: 2000,
+      gap: 0,
       allowScriptedContent: false,
-    })
+    } as unknown as Parameters<typeof book.renderTo>[1])
     this.rendition = rendition
+    this.observeSize()
 
     rendition.on('relocated', (location: unknown) =>
       this.reportLocation(location),
@@ -177,6 +190,66 @@ export class EpubEngine {
     await this.loadToc()
     this.applyStylesToContents()
     this.reportLocation(rendition.location)
+  }
+
+  private normaliseDirection(book: Book) {
+    try {
+      const metadata = (
+        book as unknown as {
+          package?: { metadata?: { direction?: string; language?: string } }
+        }
+      ).package?.metadata
+      if (!metadata || metadata.direction !== 'rtl') return
+      const language = (metadata.language ?? '').toLowerCase()
+      // Chinese EPUBs occasionally carry a stray rtl flag, which reverses tap
+      // zones and page order. Horizontal Chinese books read left-to-right.
+      if (language.startsWith('zh')) metadata.direction = 'ltr'
+    } catch {
+      // metadata is optional
+    }
+  }
+
+  private observeSize() {
+    const container = this.options.container
+    if (!container) return
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver?.disconnect()
+      this.resizeObserver = new ResizeObserver(() => this.scheduleResize())
+      this.resizeObserver.observe(container)
+    }
+    window.visualViewport?.addEventListener('resize', this.scheduleResize)
+    window.addEventListener('orientationchange', this.scheduleResize)
+  }
+
+  private readonly scheduleResize = () => {
+    window.clearTimeout(this.resizeTimer)
+    this.resizeTimer = window.setTimeout(() => this.resize(), 140)
+  }
+
+  /** Re-measures the viewport; keeps paginated columns in sync after rotation. */
+  resize() {
+    const { clientWidth, clientHeight } = this.options.container
+    if (!clientWidth || !clientHeight) return
+    if (
+      Math.abs(clientWidth - this.lastSize.width) < 2 &&
+      Math.abs(clientHeight - this.lastSize.height) < 2
+    ) {
+      return
+    }
+    this.lastSize = { width: clientWidth, height: clientHeight }
+    try {
+      this.rendition?.resize(clientWidth, clientHeight)
+      if (this.settings.flow === 'paginated') {
+        const cfi = this.currentCfi()
+        if (cfi) {
+          window.setTimeout(() => {
+            if (!this.destroyed) void this.rendition?.display(cfi)
+          }, 90)
+        }
+      }
+    } catch {
+      // rendition may be between displays
+    }
   }
 
   /** True when a CFI points into a leading cover-only spine item. */
@@ -269,6 +342,27 @@ export class EpubEngine {
     const index = Number(start.index ?? 0)
     const page = Number(start.displayed?.page ?? 1)
     const total = Number(start.displayed?.total ?? 1)
+    this.currentIndex = index
+    this.currentPage = page
+    this.currentTotal = total
+
+    // Never surface the cover/title-page spine items. Some EPUBs mark them
+    // non-linear, which makes `prev()` at the first page land there and strand
+    // the reader outside the book.
+    if (index < this.firstContentIndex && !this.bouncing) {
+      const href = this.book?.spine.get(this.firstContentIndex)?.href
+      if (href) {
+        this.bouncing = true
+        void this.rendition
+          ?.display(href)
+          .catch(() => undefined)
+          .finally(() => {
+            this.bouncing = false
+          })
+        return
+      }
+    }
+
     const fraction = total > 1 ? Math.max(0, page - 1) / total : 0
     const span = Math.max(1, this.spineLength() - this.firstContentIndex)
     const percentage = Math.min(
@@ -293,16 +387,23 @@ export class EpubEngine {
 
   private currentCss(): string {
     const theme = READER_THEMES[this.settings.theme]
-    const { fontSize, lineHeight, margin } = this.settings
+    const { fontSize, lineHeight } = this.settings
     return `
-      html { background: ${theme.background} !important; }
+      html {
+        background: ${theme.background} !important;
+        overflow-x: hidden !important;
+        max-width: 100% !important;
+      }
       body {
         background: ${theme.background} !important;
         color: ${theme.text} !important;
         font-size: ${fontSize}px !important;
         line-height: ${lineHeight} !important;
-        padding: 24px ${margin}px 48px !important;
+        margin: 0 !important;
+        padding: 24px 0 48px !important;
         box-sizing: border-box;
+        max-width: 100% !important;
+        overflow: visible !important;
         -webkit-font-smoothing: antialiased;
       }
       a, article, cite, div, li, p, pre, span, table, body, blockquote, dd, dt, em, strong, b, i {
@@ -316,6 +417,8 @@ export class EpubEngine {
       }
       a:any-link { color: ${theme.accent} !important; text-decoration: underline !important; }
       img { max-width: 100% !important; height: auto !important; }
+      img, svg, video, canvas { max-width: 100% !important; height: auto !important; }
+      pre, table { max-width: 100% !important; overflow-x: auto !important; }
       ::selection { background: ${theme.accent}33 !important; }
     `
   }
@@ -335,6 +438,12 @@ export class EpubEngine {
   updateSettings(settings: ReaderSettings) {
     this.settings = settings
     this.applyStylesToContents()
+    // Typography changes alter column heights; re-measure and re-align the
+    // current page so paginated mode cannot stop halfway between two columns.
+    if (settings.flow === 'paginated') {
+      this.lastSize = { width: 0, height: 0 }
+      this.scheduleResize()
+    }
   }
 
   private decorateContents(contents: ContentLike) {
@@ -415,47 +524,37 @@ export class EpubEngine {
       this.options.onSelection?.(null)
       if (target?.closest('button, input, textarea, select, label')) return
 
-      const width = doc.documentElement.clientWidth || window.innerWidth
-      const x = event.clientX
+      // Continuous scroll is driven by the reader's own scroll container;
+      // tapping never jumps chapters, which prevents accidental direction
+      // changes while reading.
+      if (this.options.flow === 'scrolled') {
+        this.options.onCenterTap?.()
+        return
+      }
+
+      const containerRect = this.options.container.getBoundingClientRect()
+      const frame = doc.defaultView?.frameElement as Element | null
+      const frameRect = frame?.getBoundingClientRect()
+      // Paginated EPUBs keep several page columns inside one wide iframe and
+      // translate it by scrollLeft. Convert iframe-local coordinates back to
+      // the visible stage before picking a tap zone.
+      const x = frameRect
+        ? frameRect.left + event.clientX - containerRect.left
+        : event.clientX
+      const width = containerRect.width || window.innerWidth
       if (x < width * 0.3) this.prev()
       else if (x > width * 0.7) this.next()
       else this.options.onCenterTap?.()
     })
-
-    let startX = 0
-    let startY = 0
-    let startTime = 0
-    doc.addEventListener(
-      'touchstart',
-      (event) => {
-        const touch = event.touches[0]
-        startX = touch?.clientX ?? 0
-        startY = touch?.clientY ?? 0
-        startTime = Date.now()
-      },
-      { passive: true },
-    )
-    doc.addEventListener(
-      'touchend',
-      (event) => {
-        const touch = event.changedTouches[0]
-        if (!touch) return
-        const dx = touch.clientX - startX
-        const dy = touch.clientY - startY
-        if (
-          Math.abs(dx) < 48 ||
-          Math.abs(dy) > 60 ||
-          Date.now() - startTime > 700
-        )
-          return
-        if (dx > 0) this.prev()
-        else this.next()
-      },
-      { passive: true },
-    )
   }
 
   async next() {
+    if (
+      this.currentIndex >= this.spineLength() - 1 &&
+      this.currentPage >= this.currentTotal
+    ) {
+      return
+    }
     try {
       await this.rendition?.next()
     } catch {
@@ -464,6 +563,9 @@ export class EpubEngine {
   }
 
   async prev() {
+    if (this.currentIndex <= this.firstContentIndex && this.currentPage <= 1) {
+      return
+    }
     try {
       await this.rendition?.prev()
     } catch {
@@ -673,6 +775,11 @@ export class EpubEngine {
 
   destroy() {
     this.destroyed = true
+    this.resizeObserver?.disconnect()
+    this.resizeObserver = null
+    window.clearTimeout(this.resizeTimer)
+    window.visualViewport?.removeEventListener('resize', this.scheduleResize)
+    window.removeEventListener('orientationchange', this.scheduleResize)
     try {
       this.rendition?.destroy()
     } catch {

@@ -6,7 +6,6 @@ import { Button, Field, Input } from '@/components/ui'
 import { ApiError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 
-
 export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const { user, signIn, signUp } = useAuth()
   const navigate = useNavigate()
@@ -69,9 +68,9 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
 
   return (
     <div className="auth-minimal">
-      <Link to="/" className="auth-brand" aria-label="SilkFlow">
+      <Link to="/" className="auth-brand" aria-label="SilkReader">
         <Icon name="book" size={22} />
-        <span>SilkFlow</span>
+        <span>SilkReader</span>
       </Link>
 
       <form onSubmit={submit} className="auth-form-minimal" noValidate>

@@ -1,4 +1,4 @@
-/* SilkFlow service worker: offline shell + static asset cache.
+/* SilkReader service worker: offline shell + static asset cache.
    API requests always go to the network so progress and auth stay correct. */
 const CACHE = 'silkflow-v1'
 const SHELL = ['/', '/manifest.webmanifest', '/favicon.svg']

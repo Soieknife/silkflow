@@ -75,7 +75,7 @@ const Header: React.FC = () => {
       <div className="container flex items-center">
         <Link className="mr-8 flex items-center gap-3" href="/">
           <img src="/icons/512.png" alt="Logo" className="w-7" />
-          <span className="typescale-title-large">SilkFlow</span>
+          <span className="typescale-title-large">SilkReader</span>
         </Link>
         <Navbar className="hidden sm:flex" />
 
@@ -119,7 +119,7 @@ const Footer: React.FC = () => {
         </div>
 
         <div className="text-white typescale-body-small">
-          © {new Date().getFullYear()} SilkFlow
+          © {new Date().getFullYear()} SilkReader
         </div>
       </div>
     </footer>

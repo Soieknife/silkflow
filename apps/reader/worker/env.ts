@@ -1,5 +1,5 @@
 /**
- * Bindings + configuration for the SilkFlow Worker.
+ * Bindings + configuration for the SilkReader Worker.
  * Values come from `wrangler.jsonc` vars (or `.dev.vars` locally).
  */
 export interface Env {
@@ -34,7 +34,7 @@ export interface RuntimeConfig {
 
 export function runtimeConfig(env: Env): RuntimeConfig {
   return {
-    appName: env.APP_NAME || 'SilkFlow',
+    appName: env.APP_NAME || 'SilkReader',
     adminEmails: (env.ADMIN_EMAILS || '')
       .split(',')
       .map((email) => email.trim().toLowerCase())

@@ -456,12 +456,14 @@ export function ReaderPage() {
     <div
       className={`reader reader-${reader.theme}`}
       data-chrome={chrome ? 'visible' : 'hidden'}
+      data-flow={reader.flow}
       style={
         {
           '--reader-bg': theme.background,
           '--reader-text': theme.text,
           '--reader-muted': theme.muted,
           '--reader-accent': theme.accent,
+          '--reader-margin': `${reader.margin}px`,
         } as React.CSSProperties
       }
     >

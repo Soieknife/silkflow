@@ -1,4 +1,4 @@
-# SilkFlow · Cloud Reader
+# SilkReader · Cloud Reader
 
 A small, quiet reading room for EPUB books, running entirely on Cloudflare:
 

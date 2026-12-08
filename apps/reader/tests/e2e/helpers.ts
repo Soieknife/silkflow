@@ -203,7 +203,17 @@ export async function resetProgress(page: Page, title: string) {
 
 /** First non-empty paragraph text from the reader iframe. */
 export async function readerText(page: Page): Promise<string> {
-  const frame = page.frameLocator('.reader-canvas iframe')
-  await expect(frame.locator('body')).toBeVisible({ timeout: 25_000 })
-  return (await frame.locator('body').innerText()).trim()
+  await expect(page.locator('.reader-canvas iframe').first()).toBeVisible({
+    timeout: 25_000,
+  })
+  const frames = page.frames().filter((frame) => frame !== page.mainFrame())
+  const texts = await Promise.all(
+    frames.map((frame) =>
+      frame
+        .locator('body')
+        .innerText()
+        .catch(() => ''),
+    ),
+  )
+  return texts.join('\n').trim()
 }

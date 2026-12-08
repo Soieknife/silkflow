@@ -1,4 +1,4 @@
-<h1 align="center">SilkFlow</h1>
+<h1 align="center">SilkReader</h1>
 <h2 align="center">A quiet, cloud-native EPUB reading room</h2>
 
 <p align="center">

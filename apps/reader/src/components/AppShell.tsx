@@ -7,7 +7,6 @@ import { Avatar, Button, IconButton } from './ui'
 import { useAuth } from '@/lib/auth'
 import { useSettings } from '@/lib/settings'
 
-
 const links: {
   to: string
   label: string
@@ -59,7 +58,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link
             to={user ? '/library' : '/'}
             className="brand"
-            aria-label="SilkFlow"
+            aria-label="SilkReader"
           >
             <span className="brand-mark" aria-hidden="true">
               <svg
@@ -76,7 +75,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H19v3H6.5A2.5 2.5 0 0 1 4 20.5z" />
               </svg>
             </span>
-            <span className="brand-name">SilkFlow</span>
+            <span className="brand-name">SilkReader</span>
           </Link>
 
           <nav className="nav" aria-label="主导航">

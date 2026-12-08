@@ -3,7 +3,7 @@
  * Keep this file dependency-free so it can be imported from either runtime.
  */
 
-export const APP_NAME = 'SilkFlow'
+export const APP_NAME = 'SilkReader'
 
 /** Hard limits enforced by the API (mirrored in the UI for early feedback). */
 export const LIMITS = {

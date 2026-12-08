@@ -1,6 +1,6 @@
 {
-  "name": "SilkFlow",
-  "short_name": "SilkFlow",
+  "name": "SilkReader",
+  "short_name": "SilkReader",
   "lang": "zh-CN",
   "start_url": "/library",
   "scope": "/",

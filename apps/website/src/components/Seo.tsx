@@ -21,7 +21,7 @@ export const Seo: React.FC<SeoProps> = ({
 
   return (
     <NextSeo
-      title={scope === 'home' ? title : `${title} - SilkFlow`}
+      title={scope === 'home' ? title : `${title} - SilkReader`}
       description={description ?? t('desc')}
       {...seoProps}
     />

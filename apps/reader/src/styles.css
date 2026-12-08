@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SilkFlow design tokens
+   SilkReader design tokens
    A quiet, paper-like surface with a single pine accent.
    ========================================================================== */
 
@@ -4480,4 +4480,76 @@ body.is-reader {
 
 .table-actions {
   flex-wrap: nowrap;
+}
+
+/* Reading surface: never allow horizontal drift or stray scrollbars. */
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.reader {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.reader-stage {
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.reader-canvas {
+  overflow: hidden;
+}
+
+.reader-canvas iframe {
+  max-width: 100% !important;
+}
+
+.reader[data-flow='scrolled'] .reader-canvas {
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.reader[data-flow='scrolled'] .reader-canvas::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.reader-top {
+  height: calc(54px + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+}
+
+.reader-bottom {
+  height: calc(58px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.reader-canvas .epub-container {
+  overflow-x: hidden !important;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.reader-canvas .epub-container::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.reader-canvas {
+  left: clamp(10px, 4vw, 28px);
+  right: clamp(10px, 4vw, 28px);
+}
+
+.reader-canvas {
+  left: clamp(10px, calc(var(--reader-margin, 24px) * 0.6), 32px);
+  right: clamp(10px, calc(var(--reader-margin, 24px) * 0.6), 32px);
 }

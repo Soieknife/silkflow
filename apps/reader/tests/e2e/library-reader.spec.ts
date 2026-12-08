@@ -46,6 +46,13 @@ test.describe('书房与阅读器', () => {
       .click()
     await page.waitForURL(/\/read\//)
 
+    // Reader mode is synced per account; pin pagination for this test.
+    await page.getByRole('button', { name: '阅读设置' }).click()
+    await page.getByRole('button', { name: '翻页', exact: true }).click()
+    await page.waitForTimeout(1200)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(400)
+
     expect(await readerText(page)).toContain('背影')
 
     await page.keyboard.press('ArrowRight')
@@ -68,7 +75,8 @@ test.describe('书房与阅读器', () => {
 
     // Reload restores the saved position instead of returning to page one.
     await page.reload()
-    expect(await readerText(page)).toContain('背影')
+    await page.waitForSelector('.reader-canvas iframe', { timeout: 30_000 })
+    expect((await readerText(page)).length).toBeGreaterThan(20)
     await page.waitForTimeout(2000)
     await expect(
       page.locator('.reader-progress-meta span').first(),

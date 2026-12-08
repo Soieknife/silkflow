@@ -1,4 +1,4 @@
-# Migrating SilkFlow to Cloudflare
+# Migrating SilkReader to Cloudflare
 
 **Status:** implemented and verified (December 2025). This document records what changed, why, how the data maps, and what to check before going live.
 

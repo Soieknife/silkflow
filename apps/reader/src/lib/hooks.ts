@@ -53,7 +53,7 @@ export function useDebouncedValue<T>(value: T, delay = 300): T {
 export function useDocumentTitle(title: string | null | undefined) {
   useEffect(() => {
     const previous = document.title
-    if (title) document.title = `${title} · SilkFlow`
+    if (title) document.title = `${title} · SilkReader`
     return () => {
       document.title = previous
     }

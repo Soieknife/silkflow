@@ -64,7 +64,7 @@ app.notFound((c) => {
 app.get('/api/health', (c) =>
   c.json({
     ok: true,
-    app: c.env.APP_NAME ?? 'SilkFlow',
+    app: c.env.APP_NAME ?? 'SilkReader',
     time: new Date().toISOString(),
     environment: c.env.ENVIRONMENT ?? 'production',
   }),

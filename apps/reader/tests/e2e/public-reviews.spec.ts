@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { expectToast, signupViaUi, uniqueEmail } from './helpers'
+import { expectToast, loginViaUi, signupViaUi, uniqueEmail } from './helpers'
 
 test.describe('公共书库与书评', () => {
   test('加入书架 → 发表书评 → 编辑书评', async ({ page }) => {
@@ -37,6 +37,22 @@ test.describe('公共书库与书评', () => {
 
     await page.goto('/library')
     await expect(page.locator('.book-card', { hasText: title })).toBeVisible()
+  })
+
+  test('未登录不显示下载入口', async ({ page, request }) => {
+    const catalog = await request.get('/api/public?pageSize=1')
+    const payload = (await catalog.json()) as { items: { id: string }[] }
+    const publicId = payload.items[0]?.id
+    expect(publicId).toBeTruthy()
+
+    await page.goto(`/public/${publicId}`)
+    await expect(page.locator('.detail-info h1')).toBeVisible()
+    await expect(page.getByRole('link', { name: '下载' })).toHaveCount(0)
+
+    await loginViaUi(page, 'lin@silkflow.local', 'silkflow123')
+    await page.goto(`/public/${publicId}`)
+    await expect(page.locator('.detail-info h1')).toBeVisible()
+    await expect(page.getByRole('link', { name: '下载' })).toHaveCount(1)
   })
 
   test('同一本书只能发表一条书评', async ({ page }) => {

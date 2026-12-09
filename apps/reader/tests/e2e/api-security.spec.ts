@@ -102,6 +102,34 @@ test.describe('接口安全', () => {
     await anonymous.dispose()
   })
 
+  test('未登录不能下载公共 EPUB', async () => {
+    const anonymous = await playwrightRequest.newContext({ baseURL: BASE_URL })
+    const catalog = await anonymous.get('/api/public?pageSize=1')
+    const payload = (await catalog.json()) as { items: { id: string }[] }
+    const publicId = payload.items[0]?.id
+    expect(publicId).toBeTruthy()
+
+    const denied = await anonymous.get(
+      `/api/public/${publicId}/file?download=1`,
+    )
+    expect(denied.status()).toBe(401)
+    const stream = await anonymous.get(`/api/public/${publicId}/file`)
+    expect(stream.status()).toBe(401)
+
+    await apiSignup(anonymous, {
+      email: uniqueEmail('download'),
+      name: '下载读者',
+    })
+    const allowed = await anonymous.get(
+      `/api/public/${publicId}/file?download=1`,
+    )
+    expect(allowed.status()).toBe(200)
+    expect(allowed.headers()['content-type']).toContain('application/epub+zip')
+    expect(allowed.headers()['cache-control']).toContain('no-store')
+
+    await anonymous.dispose()
+  })
+
   test('无效参数得到 400', async ({ request }) => {
     await apiSignup(request, {
       email: uniqueEmail('validation'),

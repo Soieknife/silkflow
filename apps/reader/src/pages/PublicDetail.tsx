@@ -227,7 +227,7 @@ export function PublicDetailPage() {
                 加入
               </Button>
             )}
-            {item.status === 'approved' ? (
+            {item.status === 'approved' && user ? (
               <a
                 className="btn btn-ghost"
                 href={`/api/public/${item.id}/file?download=1`}

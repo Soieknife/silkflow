@@ -1,4 +1,3 @@
-
 import { LIMITS, PUBLIC_SORTS } from '@shared/constants'
 import type {
   Book,
@@ -9,7 +8,6 @@ import type {
   ReviewSummary,
 } from '@shared/types'
 import { Hono } from 'hono'
-
 
 import { audit } from '../lib/audit'
 import { conflict, notFound, forbidden } from '../lib/errors'
@@ -187,12 +185,17 @@ publicLibrary.get('/:id/cover', async (c) => {
 })
 
 publicLibrary.get('/:id/file', async (c) => {
+  // EPUB files must never be downloadable without an account, even when the
+  // catalog entry is public. Cover images stay public for the shelf cards.
+  requireUser(c)
   const row = await findPublicBook(c, c.req.param('id'))
   if (!(await canView(c, row))) throw notFound('文件不存在')
   const download = c.req.query('download')
   return serveObject(c, row.file_key, {
     contentType: 'application/epub+zip',
-    cacheControl: 'private, max-age=86400',
+    // Downloads are account-gated; never let a logged-out browser reuse a
+    // cached copy from a previous session.
+    cacheControl: 'private, no-store',
     downloadName: download ? `${row.title}.epub` : undefined,
   })
 })

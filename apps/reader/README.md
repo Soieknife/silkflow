@@ -22,7 +22,7 @@ This app replaced the previous Next.js/Vercel implementation (`apps/reader` v1) 
 | File storage  | Cloudflare R2                                                 | EPUB bodies + covers, streamed through the Worker                   |
 | Auth          | Email + password, PBKDF2-SHA256 (100k), hashed session tokens | HttpOnly `SameSite=Lax` cookie, 30-day sessions                     |
 | Reader engine | vendored `@silkflow/epubjs`                                   | Iframe rendition, CFI position, paginated or scrolled               |
-| Tests         | Vitest (unit) + Playwright (e2e, real workerd)                | 14 unit + 19 end-to-end tests                                       |
+| Tests         | Vitest (unit) + Playwright (e2e, real workerd)                | 14 unit + 28 end-to-end tests                                       |
 
 ```
 Browser (React SPA)
@@ -200,7 +200,7 @@ pnpm db:migrate:remote
 pnpm deploy
 ```
 
-Every later release is `pnpm deploy` (or the GitHub Actions workflow). Attach a custom domain in **Workers → your Worker → Settings → Domains & Routes**; HTTPS and the cookie `Secure` flag then work automatically.
+Every later release is `pnpm deploy` (or the GitHub Actions workflow). The Worker is served on `qaqan.cn`, `www.qaqan.cn` and `reader.qaqan.cn`; HTTPS and the cookie `Secure` flag work automatically.
 
 `wrangler.jsonc` also configures a nightly cron (`17 3 * * *`) that deletes abandoned staging uploads, expired sessions and stale rate-limit rows.
 
@@ -224,8 +224,8 @@ Every later release is `pnpm deploy` (or the GitHub Actions workflow). Attach a 
 ```bash
 pnpm test        # unit: hashing, validation, serialization, utils
 pnpm build
-pnpm test:e2e    # 19 Playwright tests against workerd (auth, upload, reader sync,
-                 # bookmarks, reviews, moderation, access control)
+pnpm test:e2e    # 28 Playwright tests against workerd (auth, upload, reader sync,
+                 # bookmarks, mobile reading, reviews, moderation, access control)
 ```
 
 E2E expects migrations + seed to have run locally (the suite creates its own users and unique EPUBs on top). `BASE_URL=https://…` runs the same suite against a deployed instance.

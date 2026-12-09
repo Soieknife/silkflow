@@ -38,6 +38,14 @@
   },
   "routes": [
     {
+      "pattern": "qaqan.cn",
+      "custom_domain": true,
+    },
+    {
+      "pattern": "www.qaqan.cn",
+      "custom_domain": true,
+    },
+    {
       "pattern": "reader.qaqan.cn",
       "custom_domain": true,
     },

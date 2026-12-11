@@ -14,7 +14,7 @@ import {
   Textarea,
 } from '@/components/ui'
 import { api } from '@/lib/api'
-import { formatPercent } from '@/lib/format'
+import { formatBytes, formatPercent } from '@/lib/format'
 import { useAsync, useDebouncedValue, useDocumentTitle } from '@/lib/hooks'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
@@ -23,6 +23,7 @@ import {
   EpubEngine,
   READER_THEMES,
   hrefMatches,
+  type FootnoteInfo,
   type RelocatedInfo,
   type SearchHit,
   type SelectionInfo,
@@ -90,6 +91,11 @@ export function ReaderPage() {
   const [confirmAnnotationId, setConfirmAnnotationId] = useState<string | null>(
     null,
   )
+  const [footnote, setFootnote] = useState<FootnoteInfo | null>(null)
+  const [download, setDownload] = useState<{
+    loaded: number
+    total: number
+  } | null>(null)
   const [chrome, setChrome] = useState(true)
   const [sync, setSync] = useState<'idle' | 'saving' | 'saved' | 'error'>(
     'idle',
@@ -102,6 +108,7 @@ export function ReaderPage() {
 
   const containerRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<EpubEngine | null>(null)
+  const footnoteRef = useRef<HTMLDivElement>(null)
   const locationRef = useRef<{ cfi: string; percentage: number } | null>(null)
   const saveTimer = useRef<number | undefined>(undefined)
 
@@ -162,7 +169,14 @@ export function ReaderPage() {
     if (!container) return
 
     let cancelled = false
+    const controller = new AbortController()
+    const fileSize = bookState.data.book.fileSize || 0
     setPhase('loading')
+    setFootnote(null)
+    setDownload({
+      loaded: 0,
+      total: fileSize,
+    })
 
     const initialCfi =
       locationRef.current?.cfi ??
@@ -174,6 +188,7 @@ export function ReaderPage() {
       try {
         const response = await fetch(api.books.fileUrl(bookId), {
           credentials: 'same-origin',
+          signal: controller.signal,
         })
         if (response.status === 401) {
           navigate(`/login?next=${encodeURIComponent(`/read/${bookId}`)}`, {
@@ -186,7 +201,41 @@ export function ReaderPage() {
             response.status === 404 ? '书籍文件不存在' : '无法获取书籍文件',
           )
         }
-        const buffer = await response.arrayBuffer()
+
+        const headerLength = Number(response.headers.get('content-length') ?? 0)
+        const total = headerLength || fileSize
+        let buffer: ArrayBuffer
+
+        if (response.body) {
+          const reader = response.body.getReader()
+          const chunks: Uint8Array[] = []
+          let loaded = 0
+          let lastPaint = 0
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (!value) continue
+            chunks.push(value)
+            loaded += value.byteLength
+            const now = performance.now()
+            if (now - lastPaint > 120 || (total > 0 && loaded >= total)) {
+              lastPaint = now
+              if (!cancelled) setDownload({ loaded, total })
+            }
+          }
+          buffer = await new Blob(chunks as unknown as BlobPart[]).arrayBuffer()
+          if (!cancelled) {
+            setDownload({ loaded: total || loaded, total: total || loaded })
+          }
+        } else {
+          buffer = await response.arrayBuffer()
+          if (!cancelled) {
+            setDownload({
+              loaded: total || buffer.byteLength,
+              total: total || buffer.byteLength,
+            })
+          }
+        }
         if (cancelled) return
 
         engineRef.current?.destroy()
@@ -195,10 +244,17 @@ export function ReaderPage() {
             container,
             flow: settingsRef.current.flow,
             initialCfi,
-            onRelocated: (info) => handleRelocatedRef.current(info),
-            onCenterTap: () => setChrome((visible) => !visible),
+            onRelocated: (info) => {
+              setFootnote(null)
+              handleRelocatedRef.current(info)
+            },
+            onCenterTap: () => {
+              setFootnote(null)
+              setChrome((visible) => !visible)
+            },
             onSelection: (info) => setSelection(info),
             onImage: (src) => setImageSrc(src),
+            onFootnote: (info) => setFootnote(info),
             onAnnotationClick: () => {
               setPanelTab('notes')
               setPanel('toc')
@@ -219,11 +275,13 @@ export function ReaderPage() {
       } catch (error) {
         if (cancelled) return
         setPhase('error')
+        setDownload(null)
       }
     })()
 
     return () => {
       cancelled = true
+      controller.abort()
       engineRef.current?.destroy()
       engineRef.current = null
     }
@@ -281,6 +339,17 @@ export function ReaderPage() {
     if (phase === 'ready') engineRef.current?.resetAnnotations(annotations)
   }, [annotations, phase])
 
+  useEffect(() => {
+    if (!footnote) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!footnoteRef.current?.contains(event.target as Node)) {
+        setFootnote(null)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [footnote])
+
   const debouncedSearch = useDebouncedValue(searchQuery, 350)
 
   useEffect(() => {
@@ -332,6 +401,7 @@ export function ReaderPage() {
           setPanel('none')
           setSelection(null)
           setNoteTarget(null)
+          setFootnote(null)
           break
         case 't':
           setPanel((current) => (current === 'toc' ? 'none' : 'toc'))
@@ -451,6 +521,18 @@ export function ReaderPage() {
   }
 
   const theme = READER_THEMES[reader.theme]
+  const footnoteWidth = Math.min(340, window.innerWidth - 20)
+  const footnoteLeft = footnote
+    ? Math.min(
+        Math.max(10, footnote.rect.left),
+        Math.max(10, window.innerWidth - footnoteWidth - 10),
+      )
+    : 0
+  const footnoteTop = footnote
+    ? footnote.rect.top + 230 > window.innerHeight
+      ? Math.max(12, footnote.rect.top - 210)
+      : footnote.rect.top + 8
+    : 0
 
   return (
     <div
@@ -529,10 +611,37 @@ export function ReaderPage() {
         <div ref={containerRef} className="reader-canvas" />
 
         {phase === 'loading' ? (
-          <div className="reader-loading" role="status">
-            <Spinner size={26} />
-            <span>…</span>
-          </div>
+          download && download.total > 0 ? (
+            <div
+              className="reader-loading reader-downloading"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="reader-download-box">
+                <div className="reader-download-top">
+                  <span>
+                    {Math.round(
+                      Math.min(1, download.loaded / download.total) * 100,
+                    )}
+                    %
+                  </span>
+                  <span>
+                    {formatBytes(download.loaded)} /{' '}
+                    {formatBytes(download.total)}
+                  </span>
+                </div>
+                <ProgressBar
+                  value={Math.min(1, download.loaded / download.total)}
+                  height={3}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="reader-loading" role="status">
+              <Spinner size={26} />
+              <span>…</span>
+            </div>
+          )
         ) : null}
 
         {phase === 'error' ? (
@@ -932,6 +1041,25 @@ export function ReaderPage() {
             </div>
           </div>
         </aside>
+      ) : null}
+
+      {footnote ? (
+        <div
+          ref={footnoteRef}
+          className="footnote-popover"
+          style={{ left: footnoteLeft, top: footnoteTop, width: footnoteWidth }}
+          role="dialog"
+          aria-label="脚注"
+        >
+          <IconButton
+            name="close"
+            label="关闭脚注"
+            size={15}
+            className="footnote-close"
+            onClick={() => setFootnote(null)}
+          />
+          <p>{footnote.text}</p>
+        </div>
       ) : null}
 
       <ConfirmDialog

@@ -22,7 +22,7 @@ This app replaced the previous Next.js/Vercel implementation (`apps/reader` v1) 
 | File storage  | Cloudflare R2                                                 | EPUB bodies + covers, streamed through the Worker                   |
 | Auth          | Email + password, PBKDF2-SHA256 (100k), hashed session tokens | HttpOnly `SameSite=Lax` cookie, 30-day sessions                     |
 | Reader engine | vendored `@silkflow/epubjs`                                   | Iframe rendition, CFI position, paginated or scrolled               |
-| Tests         | Vitest (unit) + Playwright (e2e, real workerd)                | 14 unit + 28 end-to-end tests                                       |
+| Tests         | Vitest (unit) + Playwright (e2e, real workerd)                | 14 unit + 30 end-to-end tests                                       |
 
 ```
 Browser (React SPA)
@@ -224,7 +224,7 @@ Every later release is `pnpm deploy` (or the GitHub Actions workflow). The Worke
 ```bash
 pnpm test        # unit: hashing, validation, serialization, utils
 pnpm build
-pnpm test:e2e    # 28 Playwright tests against workerd (auth, upload, reader sync,
+pnpm test:e2e    # 30 Playwright tests against workerd (auth, upload, reader sync,
                  # bookmarks, mobile reading, reviews, moderation, access control)
 ```
 

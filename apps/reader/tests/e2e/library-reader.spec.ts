@@ -1,4 +1,7 @@
+import fs from 'node:fs/promises'
+
 import { expect, test } from '@playwright/test'
+
 
 import {
   EPUB,
@@ -7,6 +10,7 @@ import {
   createBookViaApi,
   expectToast,
   loginViaUi,
+  makeFootnoteEpub,
   readerText,
   resetProgress,
   signupViaUi,
@@ -197,6 +201,78 @@ test.describe('书房与阅读器', () => {
     expect(stored.ok()).toBe(true)
     const payload = (await stored.json()) as { items: { type: string }[] }
     expect(payload.items.some((item) => item.type === 'highlight')).toBe(true)
+  })
+
+  test('脚注在当前位置弹窗显示，不打开新页面', async ({ page, request }) => {
+    const email = uniqueEmail('footnote')
+    await apiSignup(request, { email, name: '脚注读者' })
+    const file = await makeFootnoteEpub()
+    const book = await createBookViaApi(request, {
+      file,
+      title: `脚注之书 ${Date.now()}`,
+    })
+    await fs.unlink(file).catch(() => undefined)
+
+    await loginViaUi(page, email, 'silkflow123')
+    await page.goto(`/read/${book.id}`)
+    await page.waitForSelector('.reader-canvas iframe', { timeout: 30_000 })
+    await page.waitForTimeout(800)
+
+    let target = null
+    for (const frame of page.frames()) {
+      if (frame === page.mainFrame()) continue
+      if (await frame.locator('a.noteref').count()) {
+        target = frame
+        break
+      }
+    }
+    expect(target).toBeTruthy()
+
+    const beforeUrl = page.url()
+    await target!.locator('a.noteref').click()
+    await expect(page.locator('.footnote-popover')).toBeVisible()
+    await expect(page.locator('.footnote-popover')).toContainText(
+      '父亲的爱藏在背影里',
+    )
+    expect(page.url()).toBe(beforeUrl)
+    await expect(page.locator('.reader-title span')).toHaveText('背影')
+  })
+
+  test('首次下载时显示下载进度', async ({ page, context, request }) => {
+    const email = uniqueEmail('progress')
+    await apiSignup(request, { email, name: '进度读者' })
+    const book = await createBookViaApi(request, {
+      file: EPUB_CN,
+      title: `进度之书 ${Date.now()}`,
+    })
+    await loginViaUi(page, email, 'silkflow123')
+
+    const cdp = await context.newCDPSession(page)
+    await cdp.send('Network.enable')
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: 40,
+      downloadThroughput: 24 * 1024,
+      uploadThroughput: 24 * 1024,
+      connectionType: 'cellular3g',
+    })
+
+    await page.goto(`/read/${book.id}`)
+    await expect(page.locator('.reader-downloading')).toBeVisible({
+      timeout: 15_000,
+    })
+    await expect(page.locator('.reader-downloading')).toContainText(/%/)
+    await expect(page.locator('.reader-canvas iframe')).toBeVisible({
+      timeout: 40_000,
+    })
+
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+      connectionType: 'none',
+    })
   })
 
   test('阅读设置可以调整字体与主题', async ({ page }) => {

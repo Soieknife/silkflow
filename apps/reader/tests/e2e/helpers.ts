@@ -122,6 +122,41 @@ export async function makeUniqueEpub(source: string = EPUB): Promise<string> {
   return file
 }
 
+/** A Chinese EPUB with a cross-chapter footnote link for popup tests. */
+export async function makeFootnoteEpub(): Promise<string> {
+  const zip = await JSZip.loadAsync(await fs.readFile(EPUB_CN))
+  const names = Object.keys(zip.files)
+  const chapter1 = names.find((name) => /text\/01-1\.xhtml$/.test(name))
+  const chapter2 = names.find((name) => /text\/02-2\.xhtml$/.test(name))
+  if (!chapter1 || !chapter2) throw new Error('unexpected EPUB layout')
+
+  let first = (await zip.file(chapter1)!.async('string')).replace(
+    '我与父亲不相见已二年馀了',
+    '我与父亲不相见已二年馀了<a class="noteref" role="doc-noteref" href="02-2.xhtml#note-1">[1]</a>',
+  )
+  if (!first.includes('class="noteref"')) {
+    first = first.replace(
+      '</p>',
+      '<a class="noteref" role="doc-noteref" href="02-2.xhtml#note-1">[1]</a></p>',
+    )
+  }
+  zip.file(chapter1, first)
+
+  const second = (await zip.file(chapter2)!.async('string')).replace(
+    '</body>',
+    '<aside class="footnote" id="note-1" role="doc-footnote"><p>这是测试脚注：父亲的爱藏在背影里。</p></aside></body>',
+  )
+  zip.file(chapter2, second)
+
+  const buffer = await zip.generateAsync({ type: 'nodebuffer' })
+  const file = path.join(
+    os.tmpdir(),
+    `silkflow-footnote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.epub`,
+  )
+  await fs.writeFile(file, buffer)
+  return file
+}
+
 export async function createBookViaApi(
   request: APIRequestContext,
   input: { file?: string; cover?: string; title: string; author?: string },

@@ -4553,3 +4553,46 @@ body,
   left: clamp(10px, calc(var(--reader-margin, 24px) * 0.6), 32px);
   right: clamp(10px, calc(var(--reader-margin, 24px) * 0.6), 32px);
 }
+
+.reader-downloading {
+  flex-direction: column;
+}
+
+.reader-download-box {
+  width: min(260px, 68vw);
+  display: grid;
+  gap: 8px;
+}
+
+.reader-download-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--reader-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.footnote-popover {
+  position: fixed;
+  z-index: 130;
+  max-height: min(42vh, 300px);
+  overflow-y: auto;
+  padding: 14px 38px 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--reader-text) 16%, transparent);
+  background: color-mix(in srgb, var(--reader-bg) 96%, white);
+  color: var(--reader-text);
+  box-shadow: 0 18px 44px -22px rgba(0, 0, 0, 0.45);
+}
+
+.footnote-popover p {
+  font-size: 13.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.footnote-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}

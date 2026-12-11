@@ -61,6 +61,11 @@ export interface SearchHit {
   href: string
 }
 
+export interface FootnoteInfo {
+  text: string
+  rect: { left: number; top: number; width: number; height: number }
+}
+
 interface NavItemLike {
   id?: string
   href?: string
@@ -77,6 +82,7 @@ interface EngineOptions {
   onCenterTap?: () => void
   onSelection?: (info: SelectionInfo | null) => void
   onImage?: (src: string) => void
+  onFootnote?: (info: FootnoteInfo) => void
   onAnnotationClick?: (annotation: Annotation) => void
   onHistoryChange?: (depth: number) => void
   onError?: (error: Error) => void
@@ -495,57 +501,78 @@ export class EpubEngine {
       { passive: true },
     )
 
-    doc.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement | null
-      const image = target?.closest('img') as HTMLImageElement | null
-      if (image?.src) {
-        event.preventDefault()
-        this.options.onImage?.(image.src)
-        return
-      }
-
-      const anchor = target?.closest('a') as HTMLAnchorElement | null
-      if (anchor) {
-        const href = anchor.getAttribute('href') ?? ''
-        if (/^https?:/i.test(anchor.href)) {
+    ;(doc.defaultView ?? doc).addEventListener(
+      'click',
+      (rawEvent) => {
+        const event = rawEvent as MouseEvent
+        const target = event.target as HTMLElement | null
+        const image = target?.closest('img') as HTMLImageElement | null
+        if (image?.src) {
           event.preventDefault()
-          window.open(anchor.href, '_blank', 'noopener,noreferrer')
+          this.options.onImage?.(image.src)
           return
         }
-        if (href && !href.startsWith('#')) this.pushHistory()
-        return
-      }
 
-      const selection = doc.getSelection()
-      if (selection && selection.toString().length > 0) {
-        reportSelection()
-        return
-      }
-      this.options.onSelection?.(null)
-      if (target?.closest('button, input, textarea, select, label')) return
+        const anchor = target?.closest('a') as HTMLAnchorElement | null
+        if (anchor) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          const raw = anchor.getAttribute('href') ?? ''
+          if (!raw) return
+          if (/^mailto:/i.test(raw)) {
+            window.open(anchor.href, '_blank', 'noopener,noreferrer')
+            return
+          }
+          if (/^https?:/i.test(raw)) {
+            try {
+              const url = new URL(raw)
+              const external =
+                url.hostname !== window.location.hostname &&
+                !/(^|\.)qaqan\.cn$/i.test(url.hostname)
+              if (external) {
+                window.open(anchor.href, '_blank', 'noopener,noreferrer')
+                return
+              }
+            } catch {
+              // fall through to internal resolution
+            }
+          }
+          void this.openLink(raw, doc, anchor)
+          return
+        }
 
-      // Continuous scroll is driven by the reader's own scroll container;
-      // tapping never jumps chapters, which prevents accidental direction
-      // changes while reading.
-      if (this.options.flow === 'scrolled') {
-        this.options.onCenterTap?.()
-        return
-      }
+        const selection = doc.getSelection()
+        if (selection && selection.toString().length > 0) {
+          reportSelection()
+          return
+        }
+        this.options.onSelection?.(null)
+        if (target?.closest('button, input, textarea, select, label')) return
 
-      const containerRect = this.options.container.getBoundingClientRect()
-      const frame = doc.defaultView?.frameElement as Element | null
-      const frameRect = frame?.getBoundingClientRect()
-      // Paginated EPUBs keep several page columns inside one wide iframe and
-      // translate it by scrollLeft. Convert iframe-local coordinates back to
-      // the visible stage before picking a tap zone.
-      const x = frameRect
-        ? frameRect.left + event.clientX - containerRect.left
-        : event.clientX
-      const width = containerRect.width || window.innerWidth
-      if (x < width * 0.3) this.prev()
-      else if (x > width * 0.7) this.next()
-      else this.options.onCenterTap?.()
-    })
+        // Continuous scroll is driven by the reader's own scroll container;
+        // tapping never jumps chapters, which prevents accidental direction
+        // changes while reading.
+        if (this.options.flow === 'scrolled') {
+          this.options.onCenterTap?.()
+          return
+        }
+
+        const containerRect = this.options.container.getBoundingClientRect()
+        const frame = doc.defaultView?.frameElement as Element | null
+        const frameRect = frame?.getBoundingClientRect()
+        // Paginated EPUBs keep several page columns inside one wide iframe and
+        // translate it by scrollLeft. Convert iframe-local coordinates back to
+        // the visible stage before picking a tap zone.
+        const x = frameRect
+          ? frameRect.left + event.clientX - containerRect.left
+          : event.clientX
+        const width = containerRect.width || window.innerWidth
+        if (x < width * 0.3) this.prev()
+        else if (x > width * 0.7) this.next()
+        else this.options.onCenterTap?.()
+      },
+      true,
+    )
   }
 
   async next() {
@@ -596,6 +623,213 @@ export class EpubEngine {
 
   get historyDepth(): number {
     return this.history.length
+  }
+
+  private currentHref(): string {
+    try {
+      const location = this.rendition?.currentLocation() as
+        { start?: { href?: string } } | undefined
+      return location?.start?.href ?? ''
+    } catch {
+      return ''
+    }
+  }
+
+  private resolveLink(raw: string, base: string) {
+    let href = raw.trim()
+    if (/^https?:/i.test(href)) {
+      try {
+        const url = new URL(href)
+        const sameSite =
+          url.hostname === window.location.hostname ||
+          /(^|\.)qaqan\.cn$/i.test(url.hostname)
+        if (!sameSite) return { external: true, path: '', fragment: '' }
+        href = `${url.pathname.replace(/^\//, '')}${url.search}${url.hash}`
+      } catch {
+        return { external: true, path: '', fragment: '' }
+      }
+    }
+
+    const hashIndex = href.indexOf('#')
+    const fragment =
+      hashIndex >= 0 ? decodeURIComponent(href.slice(hashIndex + 1)) : ''
+    let target = hashIndex >= 0 ? href.slice(0, hashIndex) : href
+    target = target.split('?')[0] ?? ''
+    if (!target) target = base
+    else {
+      try {
+        target = decodeURIComponent(
+          new URL(target, `https://epub.local/${base}`).pathname.replace(
+            /^\//,
+            '',
+          ),
+        )
+      } catch {
+        // keep the raw relative path
+      }
+    }
+    return { external: false, path: target, fragment }
+  }
+
+  private async loadFragment(
+    path: string,
+    fragment: string,
+    currentHref: string,
+    currentDoc: Document,
+  ): Promise<{ element: Element; document: Document } | null> {
+    if (!fragment) return null
+    let targetDoc: Document | null = currentDoc
+
+    if (path && !hrefMatches(path, currentHref)) {
+      const book = this.book as unknown as {
+        spine?: {
+          get?: (target: string) => {
+            contents?: { document?: Document }
+            document?: Document
+            load?: (request: unknown) => Promise<unknown>
+          } | null
+        }
+        load?: (target: string) => Promise<unknown>
+      }
+      const get = book.spine?.get?.bind(book.spine)
+      const load = book.load
+      if (!get || !load) return null
+
+      let section = null
+      for (const candidate of [
+        path,
+        path.replace(/^OEBPS\//i, ''),
+        `OEBPS/${path}`,
+        decodeURIComponent(path),
+      ]) {
+        section = get(candidate)
+        if (section) break
+      }
+      if (!section?.load) return null
+      try {
+        if (!section.contents) {
+          await section.load(load.bind(this.book))
+        }
+        targetDoc =
+          section.document ?? section.contents?.document ?? targetDoc ?? null
+      } catch {
+        // Some EPUBs cannot be re-parsed as a live section after the rendition
+        // has attached. Fall back to reading the XHTML resource directly.
+        const raw = await load(path)
+        const markup =
+          typeof raw === 'string'
+            ? raw
+            : new TextDecoder().decode(raw as ArrayBuffer)
+        const parsed = new DOMParser().parseFromString(
+          markup,
+          'application/xhtml+xml',
+        )
+        targetDoc = parsed
+      }
+    }
+
+    if (!targetDoc) return null
+    const escaped = fragment.replace(/"/g, '\\"')
+    const element =
+      targetDoc.getElementById(fragment) ??
+      targetDoc.querySelector(`[name="${escaped}"]`)
+    return element ? { element, document: targetDoc } : null
+  }
+
+  private isFootnoteAnchor(
+    anchor: HTMLAnchorElement,
+    fragment: string,
+    target: Element,
+  ): boolean {
+    const marker = [
+      anchor.getAttribute('epub:type'),
+      anchor.getAttribute('role'),
+      anchor.className,
+      anchor.id,
+      target.getAttribute('epub:type'),
+      target.className,
+      target.id,
+      fragment,
+    ].join(' ')
+    if (
+      /noteref|doc-noteref|footnote|endnote|rearnote|note-ref|fnref|ftn/i.test(
+        marker,
+      )
+    ) {
+      return true
+    }
+    const label = (anchor.textContent ?? '').trim()
+    return (
+      /^[[(（]?\d{1,3}[\])）]?$/.test(label) || Boolean(anchor.closest('sup'))
+    )
+  }
+
+  private linkRect(anchor: HTMLElement, doc: Document): FootnoteInfo['rect'] {
+    const frame = doc.defaultView?.frameElement as Element | null
+    const frameRect = frame?.getBoundingClientRect()
+    const rect = anchor.getBoundingClientRect()
+    return {
+      left: (frameRect?.left ?? 0) + rect.left,
+      top: (frameRect?.top ?? 0) + rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    }
+  }
+
+  private noteText(element: Element): string {
+    const clone = element.cloneNode(true) as HTMLElement
+    for (const backlink of clone.querySelectorAll(
+      'a[href^="#"], .backlink, .reversefootnote',
+    )) {
+      backlink.remove()
+    }
+    return (clone.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 2000)
+  }
+
+  private async openLink(
+    raw: string,
+    doc: Document,
+    anchor: HTMLAnchorElement,
+  ) {
+    const currentHref = this.currentHref()
+    const link = this.resolveLink(raw, currentHref)
+    if (link.external) {
+      window.open(raw, '_blank', 'noopener,noreferrer')
+      return
+    }
+
+    let found: { element: Element; document: Document } | null = null
+    try {
+      found = await this.loadFragment(
+        link.path,
+        link.fragment,
+        currentHref,
+        doc,
+      )
+    } catch {
+      // A missing/oddly packaged note must not break reading; the fallback
+      // below keeps the tap inside the book.
+    }
+    if (found && this.isFootnoteAnchor(anchor, link.fragment, found.element)) {
+      const text = this.noteText(found.element)
+      if (text) {
+        this.options.onFootnote?.({
+          text,
+          rect: this.linkRect(anchor, doc),
+        })
+        return
+      }
+    }
+
+    // Cross-references still stay inside the reader: never let a relative
+    // EPUB href navigate the top-level app and produce a 404.
+    this.pushHistory()
+    const target = link.fragment ? `${link.path}#${link.fragment}` : link.path
+    try {
+      await this.rendition?.display(target)
+    } catch {
+      // missing target section
+    }
   }
 
   private currentCfi(): string | null {

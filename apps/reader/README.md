@@ -19,7 +19,7 @@ This app replaced the previous Next.js/Vercel implementation (`apps/reader` v1) 
 | Web client    | React 18 + Vite 5 + React Router                              | Static SPA, no SSR, ~110 kB JS + 345 kB epub.js                     |
 | Edge API      | Cloudflare Workers + Hono                                     | One Worker serves `/api/*` and the static assets                    |
 | Database      | Cloudflare D1 (SQLite)                                        | Users, sessions, books, public catalog, reviews, reports, audit log |
-| File storage  | Alibaba Cloud OSS (`bubble0224`, cn-beijing)                  | EPUB bodies + covers; browser uses short-lived presigned URLs       |
+| File storage  | Alibaba Cloud OSS (`silkreader-library`, cn-beijing)          | EPUB bodies + covers; browser uses short-lived presigned URLs       |
 | Auth          | Email + password, PBKDF2-SHA256 (100k), hashed session tokens | HttpOnly `SameSite=Lax` cookie, 30-day sessions                     |
 | Reader engine | vendored `@silkflow/epubjs`                                   | Iframe rendition, CFI position, paginated or scrolled               |
 | Tests         | Vitest (unit) + Playwright (e2e, real workerd)                | 14 unit + 30 end-to-end tests                                       |
@@ -188,7 +188,7 @@ npx wrangler d1 create silkflow
 # copy the database_id into wrangler.jsonc
 
 # 2. Object storage (Alibaba Cloud OSS)
-#    Create a private bucket (for this deployment: bubble0224 / cn-beijing).
+#    Create a private bucket (for this deployment: silkreader-library / cn-beijing).
 #    Set bucket CORS: GET, HEAD, PUT for the reader origins.
 pnpm exec wrangler secret put OSS_ACCESS_KEY_ID
 pnpm exec wrangler secret put OSS_ACCESS_KEY_SECRET

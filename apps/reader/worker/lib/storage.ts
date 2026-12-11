@@ -1,6 +1,7 @@
 import type { AppContext } from '../types'
 
 import { notFound, payloadTooLarge, unsupportedMedia } from './errors'
+import { getLibrary } from './object-store'
 import { isEpubZip, isZip } from './utils'
 
 export const MB = 1024 * 1024
@@ -88,7 +89,7 @@ export async function sniffObject(
   key: string,
   kind: 'epub' | 'image',
 ): Promise<string | null> {
-  const head = await c.env.LIBRARY.get(key, {
+  const head = await getLibrary(c.env).get(key, {
     range: { offset: 0, length: 16 },
   })
   if (!head) return null
@@ -125,7 +126,17 @@ export async function serveObject(
   key: string,
   options: ServeOptions = {},
 ): Promise<Response> {
-  const head = await c.env.LIBRARY.head(key)
+  const library = getLibrary(c.env)
+
+  // Large objects go browser <-> OSS directly. Proxying or even HEADing them
+  // from a cross-border Worker is slow and can fail; the caller already
+  // authorized the book.
+  if (library.presignGet && c.req.query('proxy') !== '1') {
+    const url = await library.presignGet(key)
+    return Response.redirect(url, 302)
+  }
+
+  const head = await library.head(key)
   if (!head) throw notFound('文件不存在')
 
   const etag = head.httpEtag || head.etag
@@ -134,7 +145,7 @@ export async function serveObject(
   }
 
   const range = parseRange(c.req.header('range'), head.size) ?? undefined
-  const object = await c.env.LIBRARY.get(key, range ? { range } : undefined)
+  const object = await library.get(key, range ? { range } : undefined)
   if (!object) throw notFound('文件不存在')
 
   const headers = new Headers()
@@ -181,7 +192,7 @@ export async function deleteObjects(
 ) {
   const valid = keys.filter((key): key is string => Boolean(key))
   if (valid.length === 0) return
-  await c.env.LIBRARY.delete(valid)
+  await getLibrary(c.env).delete(valid)
 }
 
 /** Server-side copy within R2 (the object body is streamed, never buffered). */
@@ -191,12 +202,17 @@ export async function copyObject(
   destinationKey: string,
   contentType?: string,
 ): Promise<boolean> {
-  const object = await c.env.LIBRARY.get(sourceKey)
+  const library = getLibrary(c.env)
+  if (library.copy) {
+    return library.copy(sourceKey, destinationKey, contentType)
+  }
+  const object = await library.get(sourceKey)
   if (!object) return false
-  await c.env.LIBRARY.put(destinationKey, object.body, {
+  await library.put(destinationKey, object.body, {
     httpMetadata: contentType
       ? { ...object.httpMetadata, contentType }
       : object.httpMetadata,
+    size: object.size,
   })
   return true
 }
@@ -219,6 +235,6 @@ export async function deleteObjectIfUnreferenced(
     .bind(key)
     .first<{ refs: number }>()
   if (!row || Number(row.refs) === 0) {
-    await c.env.LIBRARY.delete(key)
+    await getLibrary(c.env).delete(key)
   }
 }

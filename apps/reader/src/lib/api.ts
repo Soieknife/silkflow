@@ -286,7 +286,16 @@ export interface UploadedFile {
   contentType: string
 }
 
-export function uploadFile(
+interface DirectUpload {
+  uploadId: string
+  key: string
+  url: string
+  contentType: string
+  headers: Record<string, string>
+  expiresIn: number
+}
+
+function legacyUploadFile(
   file: File,
   kind: 'epub' | 'cover',
   onProgress?: (fraction: number) => void,
@@ -332,6 +341,71 @@ export function uploadFile(
     xhr.onabort = () => reject(new ApiError('上传已取消', 0, 'aborted'))
     xhr.send(file)
   })
+}
+
+function putToObjectStorage(
+  upload: DirectUpload,
+  file: File,
+  onProgress?: (fraction: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', upload.url)
+    xhr.timeout = 300_000
+    for (const [name, value] of Object.entries(upload.headers)) {
+      xhr.setRequestHeader(name, value)
+    }
+    if (onProgress) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress(event.loaded / event.total)
+      }
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve()
+      else {
+        reject(new ApiError('上传失败，请重试', xhr.status, 'upload_failed'))
+      }
+    }
+    xhr.onerror = () => reject(new ApiError('上传中断', 0, 'network'))
+    xhr.ontimeout = () => reject(new ApiError('上传超时', 0, 'timeout'))
+    xhr.onabort = () => reject(new ApiError('上传已取消', 0, 'aborted'))
+    xhr.send(file)
+  })
+}
+
+export async function uploadFile(
+  file: File,
+  kind: 'epub' | 'cover',
+  onProgress?: (fraction: number) => void,
+): Promise<UploadedFile> {
+  const contentType =
+    kind === 'cover' ? file.type || 'image/jpeg' : 'application/epub+zip'
+
+  let direct: DirectUpload
+  try {
+    direct = await request<DirectUpload>('/api/uploads/direct', {
+      method: 'POST',
+      body: { kind, size: file.size, contentType },
+    })
+  } catch (error) {
+    // Local/dev and R2 deployments keep the streaming endpoint.
+    if (
+      error instanceof ApiError &&
+      (error.status === 404 || error.status === 501)
+    ) {
+      return legacyUploadFile(file, kind, onProgress)
+    }
+    throw error
+  }
+
+  // Once a presigned URL was issued, a failed PUT means OSS itself is
+  // unreachable; the Worker proxy would be equally broken or slower.
+  await putToObjectStorage(direct, file, onProgress)
+  return {
+    uploadId: direct.uploadId,
+    size: file.size,
+    contentType: direct.contentType,
+  }
 }
 
 export const api = {

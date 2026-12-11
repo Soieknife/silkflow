@@ -1,8 +1,8 @@
 # SilkReader · Cloud Reader
 
-A small, quiet reading room for EPUB books, running entirely on Cloudflare:
+A small, quiet reading room for EPUB books, running on Cloudflare Workers with Alibaba Cloud OSS for books:
 
-- **Upload to the cloud.** Drop an EPUB in the browser; it is stored in R2 and shows up in your library from any device.
+- **Upload to the cloud.** Drop an EPUB in the browser; it goes straight to Alibaba Cloud OSS and shows up in your library from any device.
 - **Progress lives in the cloud.** Every page turn is synced to D1 (with a local fallback), so you can close the laptop and continue on your phone.
 - **A shared public library.** Readers submit books, an admin reviews them, and approved titles can be added to anyone's shelf in one click.
 - **Reviews.** Every signed-in reader can leave one rating + review per public book, and edit it later.
@@ -19,7 +19,7 @@ This app replaced the previous Next.js/Vercel implementation (`apps/reader` v1) 
 | Web client    | React 18 + Vite 5 + React Router                              | Static SPA, no SSR, ~110 kB JS + 345 kB epub.js                     |
 | Edge API      | Cloudflare Workers + Hono                                     | One Worker serves `/api/*` and the static assets                    |
 | Database      | Cloudflare D1 (SQLite)                                        | Users, sessions, books, public catalog, reviews, reports, audit log |
-| File storage  | Cloudflare R2                                                 | EPUB bodies + covers, streamed through the Worker                   |
+| File storage  | Alibaba Cloud OSS (`bubble0224`, cn-beijing)                  | EPUB bodies + covers; browser uses short-lived presigned URLs       |
 | Auth          | Email + password, PBKDF2-SHA256 (100k), hashed session tokens | HttpOnly `SameSite=Lax` cookie, 30-day sessions                     |
 | Reader engine | vendored `@silkflow/epubjs`                                   | Iframe rendition, CFI position, paginated or scrolled               |
 | Tests         | Vitest (unit) + Playwright (e2e, real workerd)                | 14 unit + 30 end-to-end tests                                       |
@@ -30,7 +30,7 @@ Browser (React SPA)
   ▼
 Cloudflare Worker (Hono)
   ├── D1  (SQLite: users, books, public_books, reviews, bookmarks, reports, audit)
-  ├── R2  (users/{id}/books/*.epub, covers, public/*.epub)
+  ├── OSS (users/{id}/books/*.epub, covers, public/*.epub)
   └── Static Assets (dist/, SPA fallback, _headers)
 ```
 
@@ -121,19 +121,19 @@ after using the demo data.
 
 All endpoints are under `/api`, JSON in/out, session cookie auth. Errors are `{ error, message, field? }` with proper status codes.
 
-| Area           | Endpoints                                                                                                                         |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Auth           | `POST /auth/signup`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/session`                                                 |
-| Account        | `GET /me`, `PATCH /me`, `POST /me/password`, `DELETE /me`, `GET/PUT /me/settings`                                                 |
-| Library        | `GET/POST /books`, `GET/PATCH/DELETE /books/:id`, `PATCH /books/:id/progress`, `GET /books/:id/file`, `GET /books/:id/cover`      |
-| Bookmarks      | `GET/POST /books/:id/bookmarks`, `DELETE /books/:id/bookmarks/:bookmarkId`                                                        |
-| Uploads        | `POST /uploads?kind=epub                                                                                                          | cover` (raw streamed body → R2 staging)                       |
-| Public library | `GET /public`, `GET /public/:id`, `GET /public/:id/cover                                                                          | file`, `POST /public/:id/add`, `GET/POST /public/:id/reviews` |
-| Reviews        | `PATCH/DELETE /reviews/:id`, `POST /reviews/:id/visibility` (admin)                                                               |
-| Submissions    | `POST /submissions`, `GET /submissions/mine`, `DELETE /submissions/:id`                                                           |
-| Reports        | `POST /reports`                                                                                                                   |
-| Admin          | `GET /admin/overview`, `/admin/submissions…` (approve/reject/remove/file/cover), `/admin/users`, `/admin/reports`, `/admin/audit` |
-| Health         | `GET /health`                                                                                                                     |
+| Area           | Endpoints                                                                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth           | `POST /auth/signup`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/session`                                                         |
+| Account        | `GET /me`, `PATCH /me`, `POST /me/password`, `DELETE /me`, `GET/PUT /me/settings`                                                         |
+| Library        | `GET/POST /books`, `GET/PATCH/DELETE /books/:id`, `PATCH /books/:id/progress`, `GET /books/:id/file`, `GET /books/:id/cover`              |
+| Bookmarks      | `GET/POST /books/:id/bookmarks`, `DELETE /books/:id/bookmarks/:bookmarkId`                                                                |
+| Uploads        | `POST /uploads` (streamed body), `POST /uploads/direct` (OSS presigned PUT)                                                               |
+| Public library | `GET /public`, `GET /public/:id`, `GET /public/:id/cover`, `GET /public/:id/file`, `POST /public/:id/add`, `GET/POST /public/:id/reviews` |
+| Reviews        | `PATCH/DELETE /reviews/:id`, `POST /reviews/:id/visibility` (admin)                                                                       |
+| Submissions    | `POST /submissions`, `GET /submissions/mine`, `DELETE /submissions/:id`                                                                   |
+| Reports        | `POST /reports`                                                                                                                           |
+| Admin          | `GET /admin/overview`, `/admin/submissions…` (approve/reject/remove/file/cover), `/admin/users`, `/admin/reports`, `/admin/audit`         |
+| Health         | `GET /health`                                                                                                                             |
 
 Uploads are two-step: stream the file to staging, then reference the upload id when creating the book. This keeps EPUB bytes out of JSON and enables browser progress reporting.
 
@@ -144,7 +144,7 @@ Uploads are two-step: stream the file to staging, then reference the upload id w
 | `users`         | account, role (`user`/`admin`), status (`active`/`banned`), password hash                        |
 | `sessions`      | SHA-256 hash of the session token, expiry, UA/IP                                                 |
 | `user_settings` | reader preferences JSON (theme, type scale, flow, app theme)                                     |
-| `books`         | one row per user shelf item: title/author, R2 keys, progress (`0..1`), CFI, status               |
+| `books`         | one row per user shelf item: title/author, OSS keys, progress (`0..1`), CFI, status              |
 | `public_books`  | public catalog + moderation state (`pending`/`approved`/`rejected`/`removed`), rating aggregates |
 | `reviews`       | one visible rating/review per user per public book                                               |
 | `bookmarks`     | location bookmarks (CFI + label + percentage)                                                    |
@@ -187,8 +187,12 @@ npx wrangler login
 npx wrangler d1 create silkflow
 # copy the database_id into wrangler.jsonc
 
-# 2. Bucket
-npx wrangler r2 bucket create silkflow-library
+# 2. Object storage (Alibaba Cloud OSS)
+#    Create a private bucket (for this deployment: bubble0224 / cn-beijing).
+#    Set bucket CORS: GET, HEAD, PUT for the reader origins.
+pnpm exec wrangler secret put OSS_ACCESS_KEY_ID
+pnpm exec wrangler secret put OSS_ACCESS_KEY_SECRET
+#    OSS_BUCKET / OSS_ENDPOINT / STORAGE_DRIVER live in wrangler.jsonc.
 
 # 3. Production vars — leave ADMIN_EMAILS empty; promote the admin via D1 after they sign up
 #    edit `vars` in wrangler.jsonc (they are public, do not put secrets there)
@@ -208,13 +212,13 @@ Every later release is `pnpm deploy` (or the GitHub Actions workflow). The Worke
 
 - `.github/workflows/ci.yml` — typecheck, unit tests, build, then Playwright against a local workerd (with migrations + seed).
 - `.github/workflows/deploy.yml` — on `main` (and manual dispatch): build, apply remote D1 migrations, `wrangler deploy`.
-  Required repository secrets: `CLOUDFLARE_API_TOKEN` (Workers + D1 + R2 edit) and `CLOUDFLARE_ACCOUNT_ID`.
+  Required repository secrets: `CLOUDFLARE_API_TOKEN` (Workers + D1 edit) and `CLOUDFLARE_ACCOUNT_ID`; OSS credentials are Worker secrets, never committed.
 
 ## Operations
 
 - **Moderation:** `/admin` → 书库审核. Approve to publish, reject with a reason (file is deleted, author sees the note in 我的投稿), or 下架 an approved title. Every action is written to the audit log.
 - **Users:** ban/unban and promote/demote admins. The last active admin cannot be removed or banned.
-- **Backups:** D1 has 30-day Time Travel; additionally run `wrangler d1 export silkflow --remote --output backup.sql` on a schedule. R2 objects are immutable per book id; copy the bucket with `rclone`/`wrangler r2 object get` if you need long-term archives.
+- **Backups:** D1 has 30-day Time Travel; additionally run `wrangler d1 export silkflow --remote --output backup.sql` on a schedule. OSS objects are immutable per key; enable OSS versioning or copy the bucket with `ossutil` if you need long-term archives.
 - **Storage:** a per-user quota (`MAX_STORAGE_MB`, default 2 GB) is enforced at book creation; total bucket usage is shown in `/admin` 概览.
 - **Observability:** Workers Logs are enabled (`observability.enabled`); every API error logs a request id that is also returned as `x-request-id`.
 - **Cron:** runs at 03:17 UTC; trigger manually with `curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled"` in local dev.

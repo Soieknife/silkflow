@@ -2,20 +2,24 @@ import { LIMITS } from '@shared/constants'
 import { secureHeaders } from 'hono/secure-headers'
 import type { z } from 'zod'
 
-
 import type { AppContext } from '../types'
 
 import { ApiError, badRequest, forbidden } from './errors'
 
 export function securityHeaders() {
-  return secureHeaders({
+  const middleware = secureHeaders({
     contentSecurityPolicy: {
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'", 'blob:'],
-      imgSrc: ["'self'", 'data:', 'blob:'],
+      imgSrc: [
+        "'self'",
+        'data:',
+        'blob:',
+        'https://*.oss-cn-beijing.aliyuncs.com',
+      ],
       fontSrc: ["'self'", 'data:'],
-      connectSrc: ["'self'"],
+      connectSrc: ["'self'", 'blob:', 'https://*.oss-cn-beijing.aliyuncs.com'],
       frameSrc: ["'self'", 'blob:', 'data:'],
       workerSrc: ["'self'", 'blob:'],
       objectSrc: ["'none'"],
@@ -33,6 +37,23 @@ export function securityHeaders() {
       payment: [],
     },
   })
+
+  return async (
+    c: Parameters<typeof middleware>[0],
+    next: () => Promise<void>,
+  ) => {
+    await next()
+    // Redirect responses (presigned OSS URLs) have immutable headers; clone
+    // them before Hono's middleware tries to inject security headers.
+    if (c.res && c.res.status >= 300 && c.res.status < 400) {
+      c.res = new Response(c.res.body, {
+        status: c.res.status,
+        statusText: c.res.statusText,
+        headers: new Headers(c.res.headers),
+      })
+    }
+    await middleware(c, async () => {})
+  }
 }
 
 /**

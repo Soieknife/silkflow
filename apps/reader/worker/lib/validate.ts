@@ -67,6 +67,7 @@ export const importBookSchema = z.object({
   title: z.string().trim().min(1, '请输入书名').max(LIMITS.title, '书名过长'),
   author: z.string().trim().max(LIMITS.author, '作者名过长').optional(),
   status: z.enum(BOOK_STATUSES).optional(),
+  fileSize: z.number().int().positive().optional(),
 })
 
 export const bookUpdateSchema = z

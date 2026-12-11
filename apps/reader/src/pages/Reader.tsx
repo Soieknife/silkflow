@@ -186,10 +186,28 @@ export function ReaderPage() {
 
     void (async () => {
       try {
-        const response = await fetch(api.books.fileUrl(bookId), {
-          credentials: 'same-origin',
-          signal: controller.signal,
-        })
+        const fileUrl = api.books.fileUrl(bookId)
+        let response: Response
+        try {
+          response = await fetch(fileUrl, {
+            credentials: 'same-origin',
+            signal: controller.signal,
+          })
+          if (response.status === 403) {
+            response = await fetch(`${fileUrl}?proxy=1`, {
+              credentials: 'same-origin',
+              signal: controller.signal,
+            })
+          }
+        } catch (error) {
+          if (controller.signal.aborted) throw error
+          // Some networks cannot reach the OSS host directly; fall back to
+          // the Worker proxy for this download.
+          response = await fetch(`${fileUrl}?proxy=1`, {
+            credentials: 'same-origin',
+            signal: controller.signal,
+          })
+        }
         if (response.status === 401) {
           navigate(`/login?next=${encodeURIComponent(`/read/${bookId}`)}`, {
             replace: true,

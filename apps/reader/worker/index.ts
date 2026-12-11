@@ -4,6 +4,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { Env } from './env'
 import { ApiError } from './lib/errors'
 import { errorResponseBody, securityHeaders } from './lib/http'
+import { getLibrary } from './lib/object-store'
 import { currentSession } from './lib/session'
 import admin from './routes/admin'
 import auth from './routes/auth'
@@ -91,15 +92,17 @@ async function scheduled(env: Env): Promise<void> {
   const cutoff = Date.now() - 24 * 60 * 60 * 1000
   let cursor: string | undefined
   do {
-    const listed = await env.LIBRARY.list({
+    const listed = await getLibrary(env).list({
       prefix: 'staging/',
       cursor,
       limit: 500,
     })
     const stale = listed.objects
-      .filter((object) => new Date(object.uploaded).getTime() < cutoff)
+      .filter(
+        (object) => (object.uploaded ? object.uploaded.getTime() : 0) < cutoff,
+      )
       .map((object) => object.key)
-    if (stale.length > 0) await env.LIBRARY.delete(stale)
+    if (stale.length > 0) await getLibrary(env).delete(stale)
     cursor = listed.truncated ? listed.cursor : undefined
   } while (cursor)
 

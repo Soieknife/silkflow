@@ -2,7 +2,6 @@ import { LIMITS } from '@shared/constants'
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { Link } from 'react-router-dom'
 
-
 import { Icon } from '@/components/icons'
 import { Badge, Button, Field, Input, ProgressBar } from '@/components/ui'
 import { api, ApiError } from '@/lib/api'
@@ -10,7 +9,6 @@ import { coverExtension, isEpubFile, readEpubMetadata } from '@/lib/epub'
 import { formatBytes } from '@/lib/format'
 import { useDocumentTitle } from '@/lib/hooks'
 import { useToast } from '@/lib/toast'
-
 
 type ItemStatus = 'parsing' | 'ready' | 'uploading' | 'done' | 'error'
 
@@ -140,6 +138,7 @@ export function UploadPage() {
         coverUploadId,
         title: item.title.trim(),
         author: item.author.trim() || undefined,
+        fileSize: epub.size,
       })
       updateItem(item.id, {
         status: 'done',

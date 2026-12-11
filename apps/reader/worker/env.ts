@@ -6,6 +6,11 @@ export interface Env {
   DB: D1Database
   LIBRARY: R2Bucket
   ASSETS: Fetcher
+  STORAGE_DRIVER?: string
+  OSS_BUCKET?: string
+  OSS_ENDPOINT?: string
+  OSS_ACCESS_KEY_ID?: string
+  OSS_ACCESS_KEY_SECRET?: string
   APP_NAME?: string
   ADMIN_EMAILS?: string
   MAX_UPLOAD_MB?: string

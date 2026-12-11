@@ -5,3 +5,10 @@ ADMIN_EMAILS=admin@silkflow.local
 MAX_UPLOAD_MB=50
 MAX_STORAGE_MB=2048
 SESSION_DAYS=30
+
+# OSS is used in production; local development defaults to the local R2 binding.
+STORAGE_DRIVER=r2
+# OSS_BUCKET=bubble0224
+# OSS_ENDPOINT=https://oss-cn-beijing.aliyuncs.com
+# OSS_ACCESS_KEY_ID=...
+# OSS_ACCESS_KEY_SECRET=...

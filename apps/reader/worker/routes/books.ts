@@ -50,8 +50,28 @@ function directBookKey(userId: string, uploadId: string) {
   return `users/${userId}/books/${uploadId}.epub`
 }
 
-function directCoverKey(userId: string, uploadId: string) {
-  return `users/${userId}/covers/${uploadId}`
+function directCoverKey(userId: string, uploadId: string, ext: string) {
+  return `users/${userId}/covers/${uploadId}.${ext}`
+}
+
+/**
+ * The direct-upload handshake only returns an opaque upload id, so the cover
+ * key has to be recovered from the object store. Mirrors `moveCover`'s
+ * extension probing (covers always carry the image extension in their key).
+ */
+async function resolveDirectCoverKey(
+  c: AppContext,
+  userId: string,
+  uploadId: string,
+): Promise<string | null> {
+  const library = getLibrary(c.env)
+  for (const ext of COVER_EXTS) {
+    const key = directCoverKey(userId, uploadId, ext)
+    if (await library.head(key)) return key
+  }
+  // Legacy extension-less direct uploads (before the extension was added).
+  const legacy = `users/${userId}/covers/${uploadId}`
+  return (await library.head(legacy)) ? legacy : null
 }
 
 function bookCoverKey(userId: string, bookId: string, ext: string) {
@@ -228,7 +248,7 @@ books.post('/', async (c) => {
   let coverKey: string | null = null
   if (input.coverUploadId) {
     if (direct) {
-      coverKey = directCoverKey(user.id, input.coverUploadId)
+      coverKey = await resolveDirectCoverKey(c, user.id, input.coverUploadId)
     } else {
       coverKey = await moveCover(c, user.id, input.coverUploadId, bookId)
     }

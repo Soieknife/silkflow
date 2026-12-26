@@ -24,10 +24,15 @@ function stagingKey(userId: string, uploadId: string, ext: string) {
   return `staging/${userId}/${uploadId}.${ext}`
 }
 
-function directKey(userId: string, uploadId: string, kind: 'epub' | 'cover') {
+export function directKey(
+  userId: string,
+  uploadId: string,
+  kind: 'epub' | 'cover',
+  ext: string,
+) {
   return kind === 'epub'
     ? `users/${userId}/books/${uploadId}.epub`
-    : `users/${userId}/covers/${uploadId}`
+    : `users/${userId}/covers/${uploadId}.${ext}`
 }
 
 /**
@@ -79,7 +84,7 @@ uploads.post('/direct', async (c) => {
   const uploadId = crypto.randomUUID()
   const ext = kind === 'cover' ? imageExt(contentType) : 'epub'
   if (!ext) throw unsupportedMedia('封面格式不支持')
-  const key = directKey(user.id, uploadId, kind)
+  const key = directKey(user.id, uploadId, kind, ext)
   const url = await library.presignPut(key, contentType, 900)
 
   return c.json({

@@ -211,8 +211,9 @@ Every later release is `pnpm deploy` (or the GitHub Actions workflow). The Worke
 ### CI/CD
 
 - `.github/workflows/ci.yml` — typecheck, unit tests, build, then Playwright against a local workerd (with migrations + seed).
-- `.github/workflows/deploy.yml` — on `main` (and manual dispatch): build, apply remote D1 migrations, `wrangler deploy`.
-  Required repository secrets: `CLOUDFLARE_API_TOKEN` (Workers + D1 edit) and `CLOUDFLARE_ACCOUNT_ID`; OSS credentials are Worker secrets, never committed.
+- `.github/workflows/deploy.yml` — on `main` (and manual dispatch): build, `wrangler deploy`, then smoke-test `/api/health`.
+  Required repository secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts edit) and `CLOUDFLARE_ACCOUNT_ID`; OSS credentials are Worker secrets, never committed.
+  The CI token has no D1 permission: D1 migrations are applied manually with a D1-enabled token (`pnpm db:migrate:remote`). If a push changes `apps/reader/migrations/**`, the workflow fails loudly instead of deploying against an old schema.
 
 ## Operations
 

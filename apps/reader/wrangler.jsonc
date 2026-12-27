@@ -31,9 +31,6 @@
     "MAX_STORAGE_MB": "2048",
     "MAX_UPLOAD_MB": "50",
     "SESSION_DAYS": "30",
-    "STORAGE_DRIVER": "oss",
-    "OSS_BUCKET": "silkreader-library",
-    "OSS_ENDPOINT": "https://oss-cn-beijing.aliyuncs.com",
   },
   "observability": {
     "enabled": true,

@@ -223,8 +223,6 @@ export interface ImportBookInput {
   title: string
   author?: string
   status?: BookStatus
-  /** Declared size from the direct-upload handshake. */
-  fileSize?: number
 }
 
 export interface SubmitPublicInput {

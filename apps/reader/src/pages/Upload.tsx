@@ -138,7 +138,6 @@ export function UploadPage() {
         coverUploadId,
         title: item.title.trim(),
         author: item.author.trim() || undefined,
-        fileSize: epub.size,
       })
       updateItem(item.id, {
         status: 'done',

@@ -21,8 +21,6 @@ import {
   signupSchema,
   submitPublicSchema,
 } from '../../worker/lib/validate'
-import { coverExt } from '../../worker/routes/submissions'
-import { directKey } from '../../worker/routes/uploads'
 
 describe('password hashing', () => {
   it('verifies a correct password and rejects a wrong one', async () => {
@@ -243,24 +241,5 @@ describe('row serialization', () => {
     )
     expect(review.mine).toBe(true)
     expect(review.userName).toBe('读者')
-  })
-})
-
-describe('cover storage keys', () => {
-  it('keeps the image extension in direct-upload cover keys', () => {
-    const key = directKey('u1', 'abc', 'cover', 'png')
-    expect(key).toBe('users/u1/covers/abc.png')
-    expect(coverExt(key)).toBe('png')
-  })
-
-  it('keeps the epub extension in direct-upload book keys', () => {
-    expect(directKey('u1', 'abc', 'epub', 'epub')).toBe(
-      'users/u1/books/abc.epub',
-    )
-  })
-
-  it('recognises the extension of a public cover key', () => {
-    expect(coverExt('public/p1-cover.webp')).toBe('webp')
-    expect(coverExt('users/u1/covers/abc')).toBeNull()
   })
 })

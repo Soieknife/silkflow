@@ -13,15 +13,12 @@ import {
   parseBody,
   readJson,
 } from '../lib/http'
-import { getLibrary, type LibraryHead } from '../lib/object-store'
 import { toAnnotation, toBook } from '../lib/serialize'
 import { requireUser } from '../lib/session'
 import {
-  copyObject,
   deleteObjectIfUnreferenced,
   deleteObjects,
   serveObject,
-  sniffObject,
 } from '../lib/storage'
 import { likePattern } from '../lib/utils'
 import {
@@ -44,34 +41,6 @@ function stagingKey(userId: string, uploadId: string, ext: string) {
 
 function bookFileKey(userId: string, bookId: string) {
   return `users/${userId}/books/${bookId}.epub`
-}
-
-function directBookKey(userId: string, uploadId: string) {
-  return `users/${userId}/books/${uploadId}.epub`
-}
-
-function directCoverKey(userId: string, uploadId: string, ext: string) {
-  return `users/${userId}/covers/${uploadId}.${ext}`
-}
-
-/**
- * The direct-upload handshake only returns an opaque upload id, so the cover
- * key has to be recovered from the object store. Mirrors `moveCover`'s
- * extension probing (covers always carry the image extension in their key).
- */
-async function resolveDirectCoverKey(
-  c: AppContext,
-  userId: string,
-  uploadId: string,
-): Promise<string | null> {
-  const library = getLibrary(c.env)
-  for (const ext of COVER_EXTS) {
-    const key = directCoverKey(userId, uploadId, ext)
-    if (await library.head(key)) return key
-  }
-  // Legacy extension-less direct uploads (before the extension was added).
-  const legacy = `users/${userId}/covers/${uploadId}`
-  return (await library.head(legacy)) ? legacy : null
 }
 
 function bookCoverKey(userId: string, bookId: string, ext: string) {
@@ -97,34 +66,23 @@ async function moveCover(
 ): Promise<string | null> {
   for (const ext of COVER_EXTS) {
     const source = stagingKey(userId, uploadId, ext)
-    const head = await getLibrary(c.env).head(source)
+    const head = await c.env.LIBRARY.head(source)
     if (!head) continue
-    const config = runtimeConfig(c.env)
-    if (head.size > config.maxCoverBytes) {
-      await getLibrary(c.env).delete(source)
-      throw badRequest('封面上传失败，请重新上传')
-    }
-    try {
-      await sniffObject(c, source, 'image')
-    } catch (error) {
-      await getLibrary(c.env).delete(source)
-      throw error
-    }
+    const object = await c.env.LIBRARY.get(source)
+    if (!object) return null
     const destination = bookCoverKey(userId, bookId, ext)
-    const copied = await copyObject(c, source, destination)
-    if (!copied) return null
-    await getLibrary(c.env).delete(source)
+    await c.env.LIBRARY.put(destination, object.body, {
+      httpMetadata: head.httpMetadata,
+    })
+    await c.env.LIBRARY.delete(source)
     return destination
   }
   return null
 }
 
-function checksumHex(head: LibraryHead): string | null {
+function checksumHex(head: R2Object): string | null {
   const md5 = head.checksums?.md5
-  if (!md5) {
-    const etag = head.etag?.replace(/^"|"$/g, '') ?? ''
-    return /^[a-f0-9]{32}$/i.test(etag) ? etag : null
-  }
+  if (!md5) return null
   return [...new Uint8Array(md5)]
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
@@ -192,42 +150,9 @@ books.post('/', async (c) => {
   const input = parseBody(importBookSchema, await readJson(c))
   const config = runtimeConfig(c.env)
 
-  const library = getLibrary(c.env)
-  const direct = Boolean(library.presignPut)
-  const bookId = crypto.randomUUID()
-
-  let source: string
-  let fileKey: string
-  let head: LibraryHead
-
-  if (direct) {
-    // Browser uploaded straight to OSS. Reuse that object as the book file;
-    // touching OSS from a cross-border Worker for HEAD/copy is unreliable.
-    source = directBookKey(user.id, input.uploadId)
-    fileKey = source
-    const declared = Number(input.fileSize ?? 0)
-    if (!declared) throw badRequest('上传信息不完整，请重新上传文件')
-    head = { size: declared } as LibraryHead
-  } else {
-    source = stagingKey(user.id, input.uploadId, 'epub')
-    const stagedHead = await library.head(source)
-    if (!stagedHead) throw badRequest('上传已过期，请重新上传文件')
-    head = stagedHead
-    fileKey = bookFileKey(user.id, bookId)
-  }
-
-  if (head.size > config.maxUploadBytes) {
-    await library.delete(source)
-    throw badRequest('电子书超过大小限制，请重新上传')
-  }
-  if (!direct) {
-    try {
-      await sniffObject(c, source, 'epub')
-    } catch (error) {
-      await library.delete(source)
-      throw error
-    }
-  }
+  const source = stagingKey(user.id, input.uploadId, 'epub')
+  const head = await c.env.LIBRARY.head(source)
+  if (!head) throw badRequest('上传已过期，请重新上传文件')
 
   const usage = await c.env.DB.prepare(
     'SELECT COALESCE(SUM(file_size), 0) AS bytes FROM books WHERE user_id = ?',
@@ -240,18 +165,22 @@ books.post('/', async (c) => {
     )
   }
 
-  if (!direct) {
-    const copied = await copyObject(c, source, fileKey, 'application/epub+zip')
-    if (!copied) throw badRequest('上传已过期，请重新上传文件')
-  }
+  const bookId = crypto.randomUUID()
+  const fileKey = bookFileKey(user.id, bookId)
+  const object = await c.env.LIBRARY.get(source)
+  if (!object) throw badRequest('上传已过期，请重新上传文件')
+
+  await c.env.LIBRARY.put(fileKey, object.body, {
+    httpMetadata: {
+      contentType: 'application/epub+zip',
+      cacheControl: 'private, max-age=86400',
+    },
+    customMetadata: { userId: user.id, bookId },
+  })
 
   let coverKey: string | null = null
   if (input.coverUploadId) {
-    if (direct) {
-      coverKey = await resolveDirectCoverKey(c, user.id, input.coverUploadId)
-    } else {
-      coverKey = await moveCover(c, user.id, input.coverUploadId, bookId)
-    }
+    coverKey = await moveCover(c, user.id, input.coverUploadId, bookId)
   }
 
   const now = nowIso()
@@ -281,7 +210,7 @@ books.post('/', async (c) => {
     throw badRequest('创建书籍失败，请重试')
   }
 
-  if (!direct) await library.delete(source)
+  await c.env.LIBRARY.delete(source)
   await audit(c, 'book.create', 'book', bookId, {
     size: head.size,
     source: 'upload',

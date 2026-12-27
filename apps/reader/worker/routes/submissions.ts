@@ -13,12 +13,7 @@ import {
 import { enforceRateLimit } from '../lib/rate'
 import { toPublicBook } from '../lib/serialize'
 import { requireUser } from '../lib/session'
-import {
-  copyObject,
-  deleteObjects,
-  imageExt,
-  sniffObject,
-} from '../lib/storage'
+import { copyObject, deleteObjects } from '../lib/storage'
 import { submitPublicSchema } from '../lib/validate'
 import type { AppEnv, BookRow, PublicBookRow } from '../types'
 
@@ -32,7 +27,7 @@ function publicCoverKey(publicBookId: string, ext: string) {
   return `public/${publicBookId}-cover.${ext}`
 }
 
-export function coverExt(key: string | null): string | null {
+function coverExt(key: string | null): string | null {
   if (!key) return null
   const match = /\.(jpg|png|webp|gif)$/i.exec(key)
   return match?.[1]?.toLowerCase() ?? null
@@ -93,18 +88,11 @@ submissions.post('/', async (c) => {
   if (!copied) throw badRequest('书籍文件丢失，请重新上传')
 
   let coverKey: string | null = null
-  if (book.cover_key) {
-    let ext = coverExt(book.cover_key)
-    if (!ext) {
-      // Older direct uploads stored the cover without an extension in its key.
-      const mime = await sniffObject(c, book.cover_key, 'image')
-      ext = mime ? imageExt(mime) : null
-    }
-    if (ext) {
-      const destination = publicCoverKey(publicBookId, ext)
-      const ok = await copyObject(c, book.cover_key, destination)
-      if (ok) coverKey = destination
-    }
+  const ext = coverExt(book.cover_key)
+  if (book.cover_key && ext) {
+    const destination = publicCoverKey(publicBookId, ext)
+    const ok = await copyObject(c, book.cover_key, destination)
+    if (ok) coverKey = destination
   }
 
   const now = nowIso()

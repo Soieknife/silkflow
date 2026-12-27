@@ -7,7 +7,7 @@ import type { AppContext } from '../types'
 import { ApiError, badRequest, forbidden } from './errors'
 
 export function securityHeaders() {
-  return secureHeaders({
+  const middleware = secureHeaders({
     contentSecurityPolicy: {
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
@@ -32,6 +32,23 @@ export function securityHeaders() {
       payment: [],
     },
   })
+
+  return async (
+    c: Parameters<typeof middleware>[0],
+    next: () => Promise<void>,
+  ) => {
+    await next()
+    // Some responses (e.g. the notFound handler's) have immutable headers;
+    // clone them before Hono's middleware tries to inject security headers.
+    if (c.res) {
+      c.res = new Response(c.res.body, {
+        status: c.res.status,
+        statusText: c.res.statusText,
+        headers: new Headers(c.res.headers),
+      })
+    }
+    await middleware(c, async () => {})
+  }
 }
 
 /**

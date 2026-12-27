@@ -154,6 +154,8 @@ export interface ReaderSettings {
   lineHeight: number
   margin: number
   flow: 'paginated' | 'scrolled'
+  /** 仿生阅读：加粗每个词的前半部分，帮助视线定位。 */
+  bionic: boolean
 }
 
 export interface UserSettings {

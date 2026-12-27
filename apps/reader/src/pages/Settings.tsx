@@ -263,6 +263,26 @@ export function SettingsPage() {
               </button>
             </div>
           </div>
+
+          <div className="setting-block">
+            <span className="setting-label">仿生阅读</span>
+            <div className="segmented">
+              <button
+                type="button"
+                className={reader.bionic ? 'is-active' : ''}
+                onClick={() => updateReader({ bionic: true })}
+              >
+                开
+              </button>
+              <button
+                type="button"
+                className={!reader.bionic ? 'is-active' : ''}
+                onClick={() => updateReader({ bionic: false })}
+              >
+                关
+              </button>
+            </div>
+          </div>
         </section>
 
         <section className="settings-card">

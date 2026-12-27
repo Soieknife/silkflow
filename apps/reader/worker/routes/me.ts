@@ -1,4 +1,3 @@
-
 import type { MeResponse, UserSettings } from '@shared/types'
 import { Hono } from 'hono'
 
@@ -168,7 +167,10 @@ me.get('/settings', async (c) => {
     .bind(user.id)
     .first<{ data: string }>()
   const stored = safeJsonParse<UserSettings | null>(row?.data, null)
-  return c.json(stored ?? defaultSettings())
+  const settings: UserSettings = {
+    reader: { ...defaultSettings().reader, ...stored?.reader },
+  }
+  return c.json(settings)
 })
 
 me.put('/settings', async (c) => {

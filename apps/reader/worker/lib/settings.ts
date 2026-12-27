@@ -9,6 +9,7 @@ export function defaultSettings(): UserSettings {
       lineHeight: 1.7,
       margin: 32,
       flow: 'paginated',
+      bionic: false,
     },
   }
 }

@@ -4,6 +4,8 @@ import ePub from '@silkflow/epubjs'
 import type { Book, Rendition } from '@silkflow/epubjs'
 import { RenditionSpread } from '@silkflow/epubjs/types/rendition'
 
+import { applyBionicToDocument, removeBionicFromDocument } from './bionic'
+
 export interface ThemeColors {
   background: string
   text: string
@@ -168,9 +170,13 @@ export class EpubEngine {
     )
     rendition.on('rendered', () => {
       this.applyStylesToContents()
+      this.syncBionicToContents()
       this.options.onRendered?.()
     })
-    rendition.on('attached', () => this.applyStylesToContents())
+    rendition.on('attached', () => {
+      this.applyStylesToContents()
+      this.syncBionicToContents()
+    })
 
     rendition.hooks.content.register((contents: unknown) => {
       this.decorateContents(contents as ContentLike)
@@ -441,12 +447,29 @@ export class EpubEngine {
     }
   }
 
+  /** Applies / removes 仿生阅读 formatting on the currently rendered contents. */
+  private syncBionicToContents() {
+    if (!this.rendition) return
+    try {
+      for (const contents of this.rendition.getContents()) {
+        const content = contents as unknown as ContentLike
+        if (!content.document) continue
+        if (this.settings.bionic) applyBionicToDocument(content.document)
+        else removeBionicFromDocument(content.document)
+      }
+    } catch {
+      // contents may not be ready yet; `rendered` will retry
+    }
+  }
+
   updateSettings(settings: ReaderSettings) {
+    const bionicChanged = settings.bionic !== this.settings.bionic
     this.settings = settings
     this.applyStylesToContents()
+    if (bionicChanged) this.syncBionicToContents()
     // Typography changes alter column heights; re-measure and re-align the
     // current page so paginated mode cannot stop halfway between two columns.
-    if (settings.flow === 'paginated') {
+    if (settings.flow === 'paginated' || bionicChanged) {
       this.lastSize = { width: 0, height: 0 }
       this.scheduleResize()
     }
@@ -456,6 +479,7 @@ export class EpubEngine {
     contents.addStylesheetCss?.(this.currentCss(), 'silkflow-theme')
     const doc = contents.document
     if (!doc) return
+    if (this.settings.bionic) applyBionicToDocument(doc)
 
     const reportSelection = () => {
       const selection = doc.getSelection()

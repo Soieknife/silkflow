@@ -2,7 +2,6 @@ import fs from 'node:fs/promises'
 
 import { expect, test } from '@playwright/test'
 
-
 import {
   EPUB,
   EPUB_CN,
@@ -287,5 +286,24 @@ test.describe('书房与阅读器', () => {
     await expect(page.getByText('20px')).toBeVisible()
     await page.getByRole('button', { name: '深色', exact: true }).click()
     await expect(page.locator('.reader')).toHaveClass(/reader-dark/)
+  })
+
+  test('可以开关仿生阅读', async ({ page }) => {
+    await loginViaUi(page, 'lin@silkflow.local', 'silkflow123')
+    await page.goto('/library')
+    await page.locator('.book-card-open').first().click()
+    await page.waitForURL(/\/read\//)
+    await page.waitForSelector('.reader-canvas iframe', { timeout: 30_000 })
+    await page.waitForTimeout(2500)
+
+    const frame = page.frameLocator('.reader-canvas iframe').first()
+    await expect(frame.locator('b.silkflow-bionic')).toHaveCount(0)
+
+    await page.getByRole('button', { name: '阅读设置' }).click()
+    await page.getByRole('button', { name: '开', exact: true }).click()
+    await expect(frame.locator('b.silkflow-bionic').first()).toBeVisible()
+
+    await page.getByRole('button', { name: '关', exact: true }).click()
+    await expect(frame.locator('b.silkflow-bionic')).toHaveCount(0)
   })
 })

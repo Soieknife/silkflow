@@ -144,6 +144,7 @@ const readerSettingsSchema = z.object({
   lineHeight: z.number().min(1.2).max(2.6).default(1.7),
   margin: z.number().min(0).max(160).default(32),
   flow: z.enum(['paginated', 'scrolled']).default('paginated'),
+  bionic: z.boolean().default(false),
 })
 
 export const settingsSchema = z.object({

@@ -130,6 +130,7 @@ export class EpubEngine {
   private currentPage = 1
   private currentTotal = 1
   private bouncing = false
+  private locationsReady = false
   readonly options: EngineOptions
   private settings: ReaderSettings
 
@@ -202,6 +203,22 @@ export class EpubEngine {
     await this.loadToc()
     this.applyStylesToContents()
     this.reportLocation(rendition.location)
+
+    // Build text-length-based locations in the background so progress reflects
+    // how much of the book was actually read (not how many spine items there
+    // are). Until it finishes, reportLocation falls back to a spine estimate.
+    const locations = (
+      book as unknown as {
+        locations?: {
+          generate?: (chars: number) => Promise<unknown>
+        }
+      }
+    ).locations
+    locations?.generate?.(1200).then(() => {
+      if (this.destroyed) return
+      this.locationsReady = true
+      this.reportLocation(this.rendition?.location)
+    })
   }
 
   private normaliseDirection(book: Book) {
@@ -358,10 +375,15 @@ export class EpubEngine {
     this.currentPage = page
     this.currentTotal = total
 
-    // Never surface the cover/title-page spine items. Some EPUBs mark them
-    // non-linear, which makes `prev()` at the first page land there and strand
-    // the reader outside the book.
-    if (index < this.firstContentIndex && !this.bouncing) {
+    // Never surface the cover/title-page spine items in paginated mode. Some
+    // EPUBs mark them non-linear, which makes `prev()` at the first page land
+    // there and strand the reader outside the book. In scrolled mode the cover
+    // is just the top of the document, so the reader may scroll back to it.
+    if (
+      this.options.flow === 'paginated' &&
+      index < this.firstContentIndex &&
+      !this.bouncing
+    ) {
       const href = this.book?.spine.get(this.firstContentIndex)?.href
       if (href) {
         this.bouncing = true
@@ -375,9 +397,16 @@ export class EpubEngine {
       }
     }
 
-    const fraction = total > 1 ? Math.max(0, page - 1) / total : 0
+    const safeTotal = Math.max(1, total)
+    const safePage = Math.min(Math.max(1, page), safeTotal)
+    const fraction =
+      this.options.flow === 'scrolled'
+        ? this.scrolledFraction(index)
+        : safeTotal > 1
+          ? (safePage - 1) / safeTotal
+          : 0
     const span = Math.max(1, this.spineLength() - this.firstContentIndex)
-    const percentage = Math.min(
+    const spinePercentage = Math.min(
       1,
       Math.max(
         0,
@@ -387,6 +416,20 @@ export class EpubEngine {
     const href = start.href ?? ''
     const chapter = this.tocItems.find((item) => hrefMatches(item.href, href))
 
+    // Prefer text-length-based progress once the book locations are ready;
+    // it weights content by its actual length instead of by spine-item count.
+    let percentage = spinePercentage
+    if (this.locationsReady) {
+      const located = (
+        this.book as unknown as {
+          locations?: { percentageFromCfi?: (cfi: string) => number | null }
+        }
+      ).locations?.percentageFromCfi?.(start.cfi)
+      if (typeof located === 'number' && Number.isFinite(located)) {
+        percentage = Math.min(1, Math.max(0, located))
+      }
+    }
+
     this.options.onRelocated?.({
       cfi: start.cfi,
       href,
@@ -395,6 +438,49 @@ export class EpubEngine {
       atStart: index <= this.firstContentIndex,
       atEnd: index >= this.spineLength() - 1,
     })
+  }
+
+  /**
+   * Fraction (0..1) through the section currently at `index`, based on the
+   * continuous manager's real scroll offset. `displayed.page` from scrolled
+   * mode is unreliable (it is derived from viewport-sized blocks), so use the
+   * scroll container's position relative to the section's own element.
+   */
+  private scrolledFraction(index: number): number {
+    try {
+      const manager = (
+        this.rendition as unknown as {
+          manager?: {
+            container?: HTMLElement
+            views?: {
+              all?: () => {
+                section?: { index?: number }
+                height?: () => number
+              }[]
+            }
+          }
+        }
+      )?.manager
+      const container = manager?.container
+      const views = manager?.views?.all?.() ?? []
+      if (!container) return 0
+      let contentTop = 0
+      let height = 0
+      let found = false
+      for (const view of views) {
+        if (view.section?.index === index) {
+          height = view.height?.() ?? 0
+          found = true
+          break
+        }
+        contentTop += view.height?.() ?? 0
+      }
+      if (!found || height <= 0) return 0
+      const offset = container.scrollTop - contentTop
+      return Math.min(1, Math.max(0, offset / height))
+    } catch {
+      return 0
+    }
   }
 
   private currentCss(): string {

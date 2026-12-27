@@ -4537,6 +4537,13 @@ body,
   overscroll-behavior: contain;
   scrollbar-width: none;
   touch-action: pan-y;
+  /* epub.js compensates scroll offset itself when sections are prepended.
+     Browser scroll anchoring would apply a second compensation. */
+  overflow-anchor: none;
+}
+
+.reader-canvas .epub-container > * {
+  overflow-anchor: none;
 }
 
 .reader-canvas .epub-container::-webkit-scrollbar {
